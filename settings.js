@@ -131,6 +131,15 @@
       syncNever: 'Cindy 供应商配置同步：尚未检查。',
       syncOk: 'Cindy 供应商配置同步正常',
       syncFailed: 'Cindy 供应商配置同步失败',
+      modelCacheLabel: '模型缓存',
+      modelCacheNone: '模型缓存：暂无缓存。',
+      modelCacheUpdated: '更新于',
+      modelCacheFresh: '有效',
+      modelCacheStale: '待刷新',
+      modelCacheFailed: '上次刷新失败',
+      modelCacheSourceLocal: '本机',
+      modelCacheSourceSsh: 'SSH',
+      modelCacheSourceHttp: 'HTTP API',
       foot: '设置保存在本机用户数据目录（macOS: ~/Library/Application Support/cindy-hermes，Linux: ~/.local/share/cindy-hermes，Windows: %APPDATA%\\cindy-hermes），可用 HERMES_HARNESS_DATA_DIR 覆盖，不包含任何密钥。',
       errors: {
         'invalid-mode': '运行模式无效。',
@@ -267,6 +276,15 @@
       syncNever: 'Cindy provider config sync: not checked yet.',
       syncOk: 'Cindy provider config sync OK',
       syncFailed: 'Cindy provider config sync failed',
+      modelCacheLabel: 'Model cache',
+      modelCacheNone: 'Model cache: no cached models yet.',
+      modelCacheUpdated: 'updated',
+      modelCacheFresh: 'fresh',
+      modelCacheStale: 'stale',
+      modelCacheFailed: 'last refresh failed',
+      modelCacheSourceLocal: 'Local',
+      modelCacheSourceSsh: 'SSH',
+      modelCacheSourceHttp: 'HTTP API',
       foot: 'Settings are stored in the user data directory (macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes), overridable with HERMES_HARNESS_DATA_DIR, and contain no secrets.',
       errors: {
         'invalid-mode': 'Invalid run mode.',
@@ -403,6 +421,15 @@
       syncNever: 'Cindy プロバイダー設定の同期: 未確認。',
       syncOk: 'Cindy プロバイダー設定の同期は正常です',
       syncFailed: 'Cindy プロバイダー設定の同期に失敗しました',
+      modelCacheLabel: 'モデルキャッシュ',
+      modelCacheNone: 'モデルキャッシュ: まだキャッシュがありません。',
+      modelCacheUpdated: '更新',
+      modelCacheFresh: '有効',
+      modelCacheStale: '再取得待ち',
+      modelCacheFailed: '前回の更新に失敗',
+      modelCacheSourceLocal: 'ローカル',
+      modelCacheSourceSsh: 'SSH',
+      modelCacheSourceHttp: 'HTTP API',
       foot: '設定はユーザーデータディレクトリ（macOS: ~/Library/Application Support/cindy-hermes、Linux: ~/.local/share/cindy-hermes、Windows: %APPDATA%\\cindy-hermes）に保存され、HERMES_HARNESS_DATA_DIR で上書きできます。シークレットは含まれません。',
       errors: {
         'invalid-mode': '実行モードが無効です。',
@@ -539,6 +566,15 @@
       syncNever: 'Cindy 공급자 설정 동기화: 아직 확인하지 않음.',
       syncOk: 'Cindy 공급자 설정 동기화 정상',
       syncFailed: 'Cindy 공급자 설정 동기화 실패',
+      modelCacheLabel: '모델 캐시',
+      modelCacheNone: '모델 캐시: 아직 캐시된 모델이 없습니다.',
+      modelCacheUpdated: '업데이트',
+      modelCacheFresh: '최신',
+      modelCacheStale: '새로고침 대기',
+      modelCacheFailed: '마지막 새로고침 실패',
+      modelCacheSourceLocal: '로컬',
+      modelCacheSourceSsh: 'SSH',
+      modelCacheSourceHttp: 'HTTP API',
       foot: '설정은 사용자 데이터 디렉터리(macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes)에 저장되며 HERMES_HARNESS_DATA_DIR로 재정의할 수 있습니다. 비밀 정보는 포함되지 않습니다.',
       errors: {
         'invalid-mode': '실행 모드가 올바르지 않습니다.',
@@ -872,6 +908,46 @@
     el.setAttribute('data-tone', sync.ok ? 'success' : 'error');
   }
 
+  function renderModelCache(cache) {
+    var el = $('model-cache-status');
+    if (!el) return;
+    if (!cache || cache.ok === false) {
+      el.textContent = t.modelCacheLabel + ': ' + (cache && cache.error ? errorText(cache.error) : t.unavailable);
+      el.setAttribute('data-tone', 'error');
+      return;
+    }
+    if (!cache.hasCache || !cache.modelCount) {
+      var empty = t.modelCacheNone;
+      if (cache.lastError) empty += ' · ' + t.modelCacheFailed + ' (' + cache.lastError + ')';
+      el.textContent = empty;
+      if (cache.lastError) el.setAttribute('data-tone', 'warning');
+      else el.removeAttribute('data-tone');
+      return;
+    }
+    var sourceKeys = { local: t.modelCacheSourceLocal, ssh: t.modelCacheSourceSsh, http: t.modelCacheSourceHttp };
+    var parts = [
+      t.modelCacheLabel + ': ' + (sourceKeys[cache.source] || cache.source || 'local'),
+      t.models(cache.modelCount),
+    ];
+    if (cache.updatedAt) parts.push(t.modelCacheUpdated + ' ' + new Date(cache.updatedAt).toLocaleString());
+    parts.push(cache.fresh ? t.modelCacheFresh : t.modelCacheStale);
+    if (cache.lastError) parts.push(t.modelCacheFailed + ': ' + cache.lastError);
+    el.textContent = parts.join(' · ');
+    if (cache.fresh) el.setAttribute('data-tone', 'success');
+    else if (cache.lastError) el.setAttribute('data-tone', 'warning');
+    else el.removeAttribute('data-tone');
+  }
+
+  async function loadModelCacheStatus() {
+    try {
+      var res = await request('model-cache-status', { config: collectForm() }, 10000);
+      if (res && res.ok) renderModelCache(res.result);
+      else renderModelCache({ ok: false, error: (res && res.error) || 'unavailable' });
+    } catch (e) {
+      renderModelCache({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
+    }
+  }
+
   function hidePreview() {
     var el = $('sync-preview');
     if (!el) return;
@@ -1001,6 +1077,7 @@
 
   function showPublish(publish) {
     if (publish && publish.sync) showSync(publish.sync);
+    if (publish && publish.modelCache) renderModelCache(publish.modelCache);
     var badge = $('status-badge');
     if (publish && publish.available) {
       badge.textContent = t.ready + (publish.models ? ' · ' + t.models(publish.models) : '');
@@ -1057,6 +1134,7 @@
         hidePreview();
         showSync(res.sync || (res.publish && res.publish.sync));
         showPublish(res.publish);
+        loadModelCacheStatus();
         if (res.publish && res.publish.available === false) {
           setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
         } else {
@@ -1083,6 +1161,7 @@
         showPublish(res.publish);
         loadProfiles($('profile').value || 'cindy');
         loadProviders($('cindy-provider').value || '', $('profile').value.trim());
+        loadModelCacheStatus();
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -1237,6 +1316,7 @@
       var res = await request('config-get', {}, 8000);
       if (res.ok) {
         fillForm(res.config || {});
+        loadModelCacheStatus();
         loadProfiles((res.config && res.config.profile) || 'cindy');
         loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '', (res.config && res.config.profile) || 'cindy');
         setMessage('');

@@ -90,6 +90,16 @@ function runtimeFilePath(options) {
   return path.join(path.dirname(settingsFilePath(options)), 'runtime.json');
 }
 
+/** Model discovery disk cache path (no credentials are stored in this file). */
+function modelCacheFilePath(options) {
+  if (options && options.modelCacheFile) return options.modelCacheFile;
+  const env = envOf(options);
+  if (typeof env.HERMES_HARNESS_MODEL_CACHE === 'string' && env.HERMES_HARNESS_MODEL_CACHE.trim()) {
+    return env.HERMES_HARNESS_MODEL_CACHE.trim();
+  }
+  return path.join(path.dirname(settingsFilePath(options)), 'model-cache.json');
+}
+
 /** Hermes home root (respects HERMES_HOME when absolute; otherwise ~/.hermes). */
 function hermesHome(options) {
   if (options && options.hermesHome) return options.hermesHome;
@@ -235,6 +245,7 @@ module.exports = {
   pluginDataDir,
   settingsFilePath,
   runtimeFilePath,
+  modelCacheFilePath,
   hermesHome,
   profileDir,
   profileConfigPath,

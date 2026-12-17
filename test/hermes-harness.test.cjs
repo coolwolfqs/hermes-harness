@@ -371,6 +371,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           calls.push(req);
           if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
           if (req.method === 'models') return { ok: true, result: [{ id: 'custom:demo:kimi-k3', name: 'kimi-k3' }] };
+          if (req.method === 'modelCacheStatus') return { ok: true, result: { ok: true, source: 'local', kind: 'acp', hasCache: true, modelCount: 1, updatedAt: Date.now(), fresh: true, stale: false } };
           if (req.method === 'getConfig') return { ok: true, result: { mode: 'local', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', cindyProviderId: 'newapi' } };
           if (req.method === 'setConfig') return { ok: true, result: { ok: true, config: Object.assign({}, req.params) } };
           if (req.method === 'syncProvider') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, baseUrl: req.params.baseUrl } };
@@ -436,6 +437,12 @@ test('logic page relays settings requests and publishes harness state', async ()
   const autoPreview = posted.find((m) => m.reqId === 'preview-auto');
   assert.equal(autoPreview.ok, true);
   assert.ok(calls.some((c) => c.method === 'syncPreview' && c.params && c.params.providerId === '' && c.params.profile === 'work' && c.params.syncScope === 'url'));
+
+  await channel.onmessage({ data: { type: 'model-cache-status', reqId: 'cache-1', config: { mode: 'local', profile: 'work' } } });
+  const cacheRes = posted.find((m) => m.reqId === 'cache-1');
+  assert.equal(cacheRes.ok, true);
+  assert.equal(cacheRes.result.source, 'local');
+  assert.ok(calls.some((c) => c.method === 'modelCacheStatus' && c.params && c.params.config && c.params.config.profile === 'work'));
 
   await channel.onmessage({ data: { type: 'profile-list', reqId: 'profiles-1' } });
   const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
@@ -605,6 +612,15 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.deepEqual(httpModels.result.map((m) => m.name), ['deepseek-v4.1-flash', 'kimi-k3']);
     assert.equal(httpModels.result[0].id, encodeModelId('newapi', 'deepseek-v4.1-flash'));
     assert.deepEqual(httpModels.result[1].efforts, ['low', 'high']);
+    const httpCacheFile = path.join(dir, 'model-cache.json');
+    const httpCacheRaw = fs.readFileSync(httpCacheFile, 'utf8');
+    assert.ok(!httpCacheRaw.includes('remote-secret'));
+    const httpCacheStatus = await worker.call('modelCacheStatus');
+    assert.equal(httpCacheStatus.result.source, 'http');
+    assert.equal(httpCacheStatus.result.kind, 'http');
+    assert.equal(httpCacheStatus.result.hasCache, true);
+    assert.equal(httpCacheStatus.result.fresh, true);
+    assert.equal(httpCacheStatus.result.modelCount, 2);
 
     // Direct bridge check: token is attached upstream and local bridge token is required.
     const direct = await fetch('http://127.0.0.1:' + rt.port + '/health', { headers: { 'x-cindy-hermes-bridge': rt.token } });
@@ -1470,6 +1486,99 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(lines.length, 1);
   } finally {
     worker.stop();
+  }
+});
+
+test('worker reuses disk model cache after restart and refreshes stale cache in background', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-models');
+  const log = path.join(dir, 'models.log');
+  const state = path.join(dir, 'state.txt');
+  const settings = path.join(dir, 'settings.json');
+  const cacheFile = path.join(dir, 'model-cache.json');
+  fs.writeFileSync(state, 'm1');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+const model = fs.readFileSync(${JSON.stringify(state)}, 'utf8').trim() || 'm1';
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+      sessionId: 'cache-s1',
+      models: { availableModels: [{ modelId: 'custom:newapi:' + model, name: model }] },
+    } }));
+  }
+});
+`;
+  writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const argvCount = () => fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('ARGV ')).length;
+  const env = { HOME: home, HERMES_HARNESS_SETTINGS: settings };
+  const worker1 = spawnWorker(env);
+  try {
+    const first = await worker1.call('models');
+    assert.deepEqual(first.result, [{ id: 'custom:newapi:m1', name: 'm1' }]);
+    assert.equal(argvCount(), 1);
+    const second = await worker1.call('models');
+    assert.deepEqual(second.result, first.result);
+    assert.equal(argvCount(), 1);
+    const status = await worker1.call('modelCacheStatus');
+    assert.equal(status.result.ok, true);
+    assert.equal(status.result.source, 'local');
+    assert.equal(status.result.kind, 'acp');
+    assert.equal(status.result.hasCache, true);
+    assert.equal(status.result.fresh, true);
+    assert.equal(status.result.modelCount, 1);
+    assert.ok(status.result.updatedAt > 0);
+  } finally {
+    worker1.stop();
+  }
+  assert.ok(fs.existsSync(cacheFile));
+
+  const worker2 = spawnWorker(env);
+  try {
+    // A brand new worker serves the disk cache without spawning a temporary ACP session.
+    const reused = await worker2.call('models');
+    assert.deepEqual(reused.result, [{ id: 'custom:newapi:m1', name: 'm1' }]);
+    assert.equal(argvCount(), 1);
+
+    // Expire the cached record and change the model catalog. The stale entry is returned
+    // immediately while a background refresh replaces it on disk.
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    const key = Object.keys(parsed.records)[0];
+    parsed.records[key].updatedAt = Date.now() - 31 * 60 * 1000;
+    parsed.records[key].lastAttemptAt = parsed.records[key].updatedAt;
+    fs.writeFileSync(cacheFile, JSON.stringify(parsed) + '\n');
+    fs.writeFileSync(state, 'm2');
+
+    const stale = await worker2.call('models');
+    assert.deepEqual(stale.result, [{ id: 'custom:newapi:m1', name: 'm1' }]);
+    const deadline = Date.now() + 6000;
+    let refreshed = null;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      try {
+        const current = JSON.parse(fs.readFileSync(cacheFile, 'utf8'))[ 'records' ] || {};
+        const record = current[key];
+        if (record && Array.isArray(record.models) && record.models[0] && record.models[0].id === 'custom:newapi:m2') {
+          refreshed = record;
+          break;
+        }
+      } catch { /* cache is being atomically replaced */ }
+    }
+    assert.ok(refreshed, 'background refresh did not update disk cache');
+    assert.equal(refreshed.lastError, null);
+    const after = await worker2.call('models');
+    assert.deepEqual(after.result, [{ id: 'custom:newapi:m2', name: 'm2' }]);
+    assert.equal(argvCount(), 2);
+  } finally {
+    worker2.stop();
   }
 });
 

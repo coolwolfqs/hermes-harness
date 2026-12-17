@@ -15,6 +15,7 @@ const { getScalar, setScalar, getMappingEntries, getMappingKeys, setMappingEntri
 const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
 const { redactSensitiveText, sanitizeCheck, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
+const modelCache = require('./model-cache.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 
@@ -272,21 +273,21 @@ async function checkStatus(cfg, request) {
   };
 }
 
-let httpModelsCache = { key: '', at: 0, models: [] };
+function httpModelToken(request) {
+  const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+  return injected || bridge.remoteToken || '';
+}
 
-async function listHttpModels(cfg, token) {
-  if (!cfg.baseUrl || !token || insecureHttpBlocked(cfg)) return [];
-  const cacheKey = cfg.baseUrl + '\n' + token;
-  if (httpModelsCache.key === cacheKey && Date.now() - httpModelsCache.at < 60 * 1000) {
-    return httpModelsCache.models;
-  }
+async function fetchHttpModels(cfg, token) {
+  if (!cfg.baseUrl) throw new Error('invalid-baseUrl');
+  if (insecureHttpBlocked(cfg)) throw new Error('insecure-http-unconfirmed');
+  if (!token) throw new Error('missing-token');
   const res = await fetch(cfg.baseUrl + '/api/model/options', {
     headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
     signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) throw new Error('model options endpoint HTTP ' + res.status);
   const catalog = catalogFromPayload(await res.json());
-  httpModelsCache = { key: cacheKey, at: Date.now(), models: catalog.models };
   return catalog.models;
 }
 
@@ -421,44 +422,49 @@ async function discoverAcpModels(cfg) {
   });
 }
 
-const ACP_MODELS_TTL = 5 * 60 * 1000;
-const ACP_MODELS_FAIL_TTL = 30 * 1000;
-const acpModelsCache = new Map();
-const acpModelsInFlight = new Map();
+const modelsInFlight = new Map();
 
-async function listAcpModels(cfg) {
-  const key = [
-    cfg.mode, cfg.profile, cfg.hermesPath, cfg.sshHost, cfg.sshPort,
-    cfg.sshIdentityFile, cfg.sshProxyJump, cfg.sshHermesPath, cfg.sshExtraArgs, cfg.sshCwd,
-  ].join('\n');
-  const cached = acpModelsCache.get(key);
-  if (cached && Date.now() - cached.at < cached.ttl) return cached.models;
-  if (acpModelsInFlight.has(key)) return acpModelsInFlight.get(key);
-  const task = discoverAcpModels(cfg).then((models) => {
-    if (models.length) {
-      acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_TTL, models });
-      return models;
+async function refreshModels(cfg, token) {
+  const cacheKey = modelCache.keyFor(cfg);
+  if (modelsInFlight.has(cacheKey)) return modelsInFlight.get(cacheKey);
+  const task = (async () => {
+    let models = [];
+    try {
+      if (cfg.mode === 'http') models = await fetchHttpModels(cfg, token);
+      else models = await discoverAcpModels(cfg);
+    } catch (e) {
+      modelCache.recordFailure(cfg, (e && e.message) || e || 'model-discovery-failed');
+      const existing = modelCache.getEntry(cfg);
+      return existing && existing.models.length ? existing.models : [];
     }
-    if (cached && cached.models.length) {
-      acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_FAIL_TTL, models: cached.models });
-      return cached.models;
-    }
-    acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_FAIL_TTL, models: [] });
-    return [];
-  }).catch(() => (cached && cached.models) || []).finally(() => {
-    acpModelsInFlight.delete(key);
-  });
-  acpModelsInFlight.set(key, task);
+    const stored = modelCache.recordSuccess(cfg, models);
+    if (stored) return stored.models;
+    const existing = modelCache.getEntry(cfg);
+    modelCache.recordFailure(cfg, 'no-models-discovered');
+    return existing && existing.models.length ? existing.models : [];
+  })().finally(() => { modelsInFlight.delete(cacheKey); });
+  modelsInFlight.set(cacheKey, task);
   return task;
 }
 
 async function listModels(cfg, request) {
-  if (cfg.mode !== 'http') return listAcpModels(cfg);
-  const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
-  const token = injected || bridge.remoteToken || '';
-  return listHttpModels(cfg, token);
+  if (cfg.mode === 'http' && insecureHttpBlocked(cfg)) return [];
+  const source = modelCache.sourceOf(cfg);
+  if (source === 'ssh' && !cfg.sshHost) return [];
+  const token = source === 'http' ? httpModelToken(request) : '';
+  const now = Date.now();
+  const policy = modelCache.policyFor(cfg);
+  const entry = modelCache.getEntry(cfg);
+  const hasModels = !!(entry && entry.models.length);
+  if (hasModels && modelCache.isFresh(entry, policy, now)) return entry.models;
+  if (entry && modelCache.shouldThrottleFailure(entry, policy, now)) return hasModels ? entry.models : [];
+  if (hasModels) {
+    // Serve the stale disk cache immediately and refresh in the background.
+    refreshModels(cfg, token).catch(() => {});
+    return entry.models;
+  }
+  return refreshModels(cfg, token);
 }
-
 async function setConfig(input) {
   const checked = validateConfig(input);
   if (!checked.ok) return { ok: false, error: checked.error };
@@ -1180,6 +1186,12 @@ function diagnosticConfig(params) {
   return { ok: true, cfg: checked.config };
 }
 
+function modelCacheStatus(params) {
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+  return Object.assign({ ok: true }, modelCache.statusFor(resolved.cfg));
+}
+
 
 async function runDiagnostics(params, request) {
   const generatedAt = new Date().toISOString();
@@ -1300,13 +1312,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const params = (req && req.params) || {};
   const fail = (code, message) => reply({ jsonrpc: '2.0', id, error: { code, message } });
   if (req.method === 'status') {
-    checkStatus(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    const cfg = readConfig();
+    checkStatus(cfg, req).then((result) => reply({
+      jsonrpc: '2.0', id,
+      result: Object.assign({}, result, { modelCache: modelCache.statusFor(cfg) }),
+    }), (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
     return;
   }
   if (req.method === 'models') {
     listModels(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
       (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'modelCacheStatus') {
+    reply({ jsonrpc: '2.0', id, result: modelCacheStatus(params) });
     return;
   }
   if (req.method === 'listCindyProviders') {

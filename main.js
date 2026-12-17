@@ -156,6 +156,11 @@ async function doPublish(force) {
     const models = await cindy.node.request({ method: 'models', params: {} });
     if (models.ok && Array.isArray(models.result) && models.result.length) entry.models = models.result;
   }
+  let modelCache = null;
+  try {
+    const cacheRes = await cindy.node.request({ method: 'modelCacheStatus', params: {} });
+    if (cacheRes && cacheRes.ok) modelCache = cacheRes.result;
+  } catch { /* optional status metadata */ }
   const res = await fetch('/harnesses', { method: 'PUT', body: JSON.stringify({ harnesses: [entry] }) });
   const out = {
     http: res.status,
@@ -163,6 +168,7 @@ async function doPublish(force) {
     models: entry.models ? entry.models.length : 0,
     error: res.ok ? undefined : await res.text(),
     sync: providerSync,
+    modelCache,
   };
   if (!entry.available && entry.message) out.message = entry.message;
   return out;
@@ -290,6 +296,13 @@ if (channel) {
         }
         return;
       }
+      if (msg.type === 'model-cache-status') {
+        const r = await cindy.node.request({ method: 'modelCacheStatus', params: { config: msg.config || {} } });
+        channel.postMessage(r.ok
+          ? { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'status-refresh') {
         const publish = await publishHarness(true);
         channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish });
@@ -309,6 +322,8 @@ if (channel) {
         channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'run-diagnostics') {
         channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'model-cache-status') {
+        channel.postMessage({ type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       }
     }
   };

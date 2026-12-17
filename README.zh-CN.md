@@ -37,7 +37,7 @@
 
 设置文件不存在时，仍兼容旧的环境变量回退：`HERMES_MODE`、`HERMES_PROFILE`、`HERMES_ACP_HOST`、`HERMES_REMOTE_CWD`、`HERMES_BINARY`、`HERMES_BASE_URL`。已保存的设置优先。HTTP API Token 不会保存进设置文件；请在插件设置页填写（写入 Cindy 保险库）。
 
-工具 `hermes_status` 会重新检查引擎是否可用、ACP 依赖是否就绪，并向 Cindy 上报引擎状态和权限模式。返回中的 `sync` 包含结构化诊断：`status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl` 和 `error`；设置页也会显示最近一次同步结果。本机和 SSH 模式的模型列表由 worker 启动一个短生命周期 Hermes ACP 会话，读取 `session/new` 返回的模型清单（本地约 5 分钟缓存，SSH 会先解析远端 `$HOME`），不读取 profile 的 `.env` 凭据；HTTP API 模式仅在用户配置了 `baseUrl` + Token 后通过 worker 回环桥接读取 `/api/model/options`，并用 Bearer Token 检查 `/health` 和 `/v1/capabilities`。明文 `http://` 地址必须先在设置页显式确认风险，否则插件拒绝保存、启动桥接和发送 Token。
+工具 `hermes_status` 会重新检查引擎是否可用、ACP 依赖是否就绪，并向 Cindy 上报引擎状态和权限模式。返回中的 `sync` 包含结构化诊断：`status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl` 和 `error`；设置页也会显示最近一次同步结果。本机和 SSH 模式的模型列表由 worker 启动一个短生命周期 Hermes ACP 会话，读取 `session/new` 返回的模型清单（SSH 会先解析远端 `$HOME`）。模型目录会落盘到插件数据目录的 `model-cache.json`（权限 0600，不包含凭据）：本机/SSH 的 ACP 缓存有效期为 30 分钟，HTTP API 缓存有效期为 5 分钟；worker 重启后直接复用磁盘缓存，过期条目先返回旧缓存并在后台刷新，刷新失败时回退旧缓存。设置页和 `hermes_status` 会展示模型缓存的来源、更新时间、模型数量以及有效/待刷新状态。插件不读取 profile 的 `.env` 凭据；HTTP API 模式仅在用户配置了 `baseUrl` + Token 后通过 worker 回环桥接读取 `/api/model/options`，并用 Bearer Token 检查 `/health` 和 `/v1/capabilities`。明文 `http://` 地址必须先在设置页显式确认风险，否则插件拒绝保存、启动桥接和发送 Token。
 
 插件逻辑页对同步、桥接配置和状态发布做单飞串行化，避免启动、设置保存、状态工具和定时检查互相覆盖；定时同步采用抖动间隔，连续失败时指数退避（最长 30 分钟），成功后恢复 60 秒间隔。HTTP 模式为建会话、模型目录、审批和取消请求设置超时，SSE 流按连接与空闲超时保护；取消会话时会中止 SSE 并尽力调用远端 `/v1/runs/{id}/stop`，审批请求支持超时并返回拒绝。
 
