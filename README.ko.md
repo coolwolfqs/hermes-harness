@@ -43,14 +43,19 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 ## 원격 호출(동일 계정)
 
-플러그인이 로컬 Hermes 모드로 실행 중이면 `remoteWorkspace: true`를 선언해 Cindy가 이 컴퓨터의 엔진을 같은 계정의 다른 컴퓨터에 제공할 수 있습니다(플러그인 설정의 “원격 호출 허용”은 Cindy가 관리하며 기본은 꺼짐).
+플러그인이 로컬 또는 SSH Hermes 모드로 실행 중이면 `remoteWorkspace: true`를 선언해 Cindy가 같은 계정의 다른 컴퓨터에 엔진을 제공할 수 있습니다(플러그인 설정의 “원격 호출 허용”은 Cindy가 관리하며 기본은 꺼짐).
 
-원격 작업에서는 진입점이 `--cindy-remote-workspace`를 받고 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래의 일회용 프로필로 Hermes를 시작합니다:
+원격 작업에서는 진입점이 `--cindy-remote-workspace`를 받습니다:
+
+- **로컬 모드**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래에 로컬 일회용 프로필을 만들고 Hermes를 시작합니다.
+- **SSH 모드**: 먼저 SSH로 원격 노드의 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래에 일회용 프로필을 만들고, `HERMES_HOME`을 해당 프로필로, `cwd`를 빈 샌드박스 디렉터리로 지정해 원격 Hermes를 시작합니다. 임시 설정에는 `gateway.standalone: true`를 강제로 기록해 임시 named profile이 원격 기본 gateway의 multiplex 목록에 의존하지 않고 자체 단명 gateway를 시작하도록 합니다. 이렇게 하면 단일 프로필 gateway가 `profile_parked (only one profile exists (nothing to multiplex))`로 거부하는 문제를 Hermes 소스, 기본 프로필, systemd gateway 설정을 변경하지 않고 해결합니다.
+
+두 모드 공통 격리 규칙:
 
 - `platform_toolsets.acp`를 `[]`로 강제하고 개인 `plugins` / `mcp_servers` / `hooks` 설정을 제거하며 빈 샌드박스 디렉터리에서 실행합니다.
 - Cindy가 `session/new`로 전달하는 HTTP MCP 서버(예: `cindy_exec`, `cindy_helper`)만 사용 가능하며 비 MCP 도구 호출은 차단하고 작업을 페일 클로즈합니다.
-- `.env` / 인증 자격 증명 / 모델 캐시를 읽기 전용 심볼릭 링크로 일회용 프로필에 공유하고 종료 시 임시 프로필과 bootstrap 기록을 삭제합니다.
-- 게스트 공유(`--cindy-guest-workspace`)와 SSH/HTTP 모드의 원격 호출은 아직 지원하지 않으며 페일 클로즈로 종료합니다.
+- `.env` / 인증 자격 증명 / 모델 캐시를 원본 프로필에서 심볼릭 링크로 공유하고 종료 시 임시 프로필과 bootstrap 기록을 삭제합니다.
+- 게스트 공유(`--cindy-guest-workspace`)와 HTTP API 모드의 원격 호출은 계속 지원하지 않으며 페일 클로즈로 종료합니다.
 
 ## Cindy 공급자 동기화
 

@@ -43,14 +43,19 @@
 
 ## 远程调用（同账号）
 
-插件处于本机 Hermes 模式时会向 Cindy 声明 `remoteWorkspace: true`，因此 Cindy 可以把这台电脑上的引擎提供给同账号的其他电脑使用（插件设置里的「允许被远程调用」开关由 Cindy 提供，默认关闭）。
+插件处于本机或 SSH Hermes 模式时会向 Cindy 声明 `remoteWorkspace: true`，因此 Cindy 可以把执行引擎提供给同账号的其他电脑使用（插件设置里的「允许被远程调用」开关由 Cindy 提供，默认关闭）。
 
-远程任务启动时入口收到 `--cindy-remote-workspace` 参数，会用 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 下的临时 profile 启动 Hermes：
+远程任务启动时入口收到 `--cindy-remote-workspace` 参数：
+
+- **本机模式**：在 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 下创建本地临时 profile 并启动 Hermes。
+- **SSH 模式**：先通过 SSH 在远端节点 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 创建临时 profile，再以 `HERMES_HOME` 指向该 profile、`cwd` 指向其空沙箱目录的方式启动远端 Hermes。远端临时配置会强制写入 `gateway.standalone: true`，让临时 named profile 启动自己的短生命周期 gateway，而不是依赖远端默认 gateway 的 multiplex 列表。这样可避免单 profile 远端 gateway 以 `profile_parked (only one profile exists (nothing to multiplex))` 拒绝临时 named profile，同时不修改 Hermes 源码、远端默认 profile 或 systemd gateway 配置。
+
+两种模式的隔离规则一致：
 
 - 强制把 `platform_toolsets.acp` 置空，移除个人 `plugins` / `mcp_servers` / `hooks` 配置，在空沙箱目录中运行。
 - 只允许会话 `session/new` 传入的 Cindy HTTP MCP 工具（如 `cindy_exec`、`cindy_helper`）；发现非 MCP 工具调用会立即阻断并让任务失败关闭。
-- 通过只读符号链接复用 `.env`、认证凭据和模型缓存；退出时清理临时 profile 及其 bootstrap 记录。
-- 跨账号分享（`--cindy-guest-workspace`）以及 SSH/HTTP 模式下的远程调用暂不支持，会直接拒绝启动。
+- 通过符号链接复用源 profile 的 `.env`、认证凭据和模型缓存；退出时清理临时 profile 及其 bootstrap 记录。
+- 跨账号分享（`--cindy-guest-workspace`）以及 HTTP API 模式下的远程调用仍不支持，会直接拒绝启动。
 
 ## Cindy 供应商配置同步
 

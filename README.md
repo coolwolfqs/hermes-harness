@@ -43,14 +43,19 @@ The logic page serializes provider sync, bridge configuration and status publish
 
 ## Remote invocation (same-account)
 
-When the plugin runs in local Hermes mode it advertises `remoteWorkspace: true`, so Cindy can offer the engine on this computer to your other computers (the **Allow remote invocation** switch in the plugin settings is owned by Cindy and defaults to off).
+When the plugin runs in local or SSH Hermes mode it advertises `remoteWorkspace: true`, so Cindy can offer the engine to your other computers (the **Allow remote invocation** switch in the plugin settings is owned by Cindy and defaults to off).
 
-For a remote task the entry receives `--cindy-remote-workspace` and launches Hermes with a throwaway profile under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*`:
+For a remote task the entry receives `--cindy-remote-workspace`:
+
+- **Local mode**: launches Hermes with a throwaway local profile under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*`.
+- **SSH mode**: prepares a throwaway profile on the remote node under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` over SSH, then launches remote Hermes with `HERMES_HOME` pointing to that profile and cwd set to its empty sandbox directory. The remote profile config additionally forces `gateway.standalone: true`, so the temporary named profile starts its own short-lived gateway instead of relying on the remote default gateway's multiplex list. This avoids the single-profile gateway refusing a named profile with `profile_parked (only one profile exists (nothing to multiplex))` without modifying Hermes source, the default remote profile or the systemd gateway configuration.
+
+Isolation rules in both modes:
 
 - `platform_toolsets.acp` is forced to `[]`, personal `plugins` / `mcp_servers` / `hooks` configuration is removed, and the process cwd is an empty sandbox directory.
 - Only the HTTP MCP servers Cindy passes in `session/new` (for example `cindy_exec`, `cindy_helper`) are available as tools; non-MCP tool calls are blocked and fail the task closed.
-- `.env` / auth credentials and model cache files are symlinked read-only into the throwaway profile; the temporary profile and its bootstrap record are removed on exit.
-- Guest sharing (`--cindy-guest-workspace`) and remote invocation while the plugin is in SSH/HTTP mode are not supported yet and exit closed.
+- `.env` / auth credentials and model cache files are symlinked from the source profile; the temporary profile and its bootstrap record are removed on exit.
+- Guest sharing (`--cindy-guest-workspace`) and remote invocation in HTTP API mode remain unsupported and exit closed.
 
 ## Cindy provider sync
 

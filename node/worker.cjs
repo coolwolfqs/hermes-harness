@@ -869,7 +869,7 @@ async function probeSsh(cfg) {
   const ok = sshOk && checks.every((c) => c.ok);
   return {
     ok, mode: 'ssh', target: cfg.sshHost, home, hermesPath, version, profiles,
-    remoteWorkspace: { supported: false, reason: 'ssh-mode' }, checks,
+    remoteWorkspace: { supported: true }, checks,
     error: ok ? undefined : short(r.stderr || r.err && r.err.message || (checks.find((c) => !c.ok) || {}).error || 'probe-failed', 300),
   };
 }

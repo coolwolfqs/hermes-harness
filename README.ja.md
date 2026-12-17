@@ -43,14 +43,19 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 ## リモート呼び出し（同一アカウント）
 
-プラグインがローカル Hermes モードで動いている場合、`remoteWorkspace: true` を宣言し、Cindy がこのコンピューターのエンジンを同じアカウントの他のコンピューターに提供できるようにします（プラグイン設定の「リモート呼び出しを許可」は Cindy 側が管理し、既定はオフ）。
+プラグインがローカルまたは SSH の Hermes モードで動いている場合、`remoteWorkspace: true` を宣言し、Cindy が同じアカウントの他のコンピューターにエンジンを提供できるようにします（プラグイン設定の「リモート呼び出しを許可」は Cindy 側が管理し、既定はオフ）。
 
-リモートタスクではエントリが `--cindy-remote-workspace` を受け取り、`${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` の使い捨てプロファイルで Hermes を起動します:
+リモートタスクではエントリが `--cindy-remote-workspace` を受け取ります:
+
+- **ローカルモード**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` にローカルの使い捨てプロファイルを作成して起動します。
+- **SSH モード**: 先に SSH 経由でリモートノードの `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` に使い捨てプロファイルを作成し、`HERMES_HOME` をそのプロファイル、`cwd` を空のサンドボックスディレクトリにしてリモート Hermes を起動します。一時設定には `gateway.standalone: true` を強制し、一時 named profile がリモート既定 gateway の multiplex 一覧に依存せず、独自の短命 gateway を起動できるようにします。これにより単一プロファイルの gateway が `profile_parked (only one profile exists (nothing to multiplex))` で拒否する問題を、Hermes ソース・既定プロファイル・systemd gateway 設定を変更せずに回避します。
+
+両モード共通の隔離ルール:
 
 - `platform_toolsets.acp` を `[]` に強制し、個人の `plugins` / `mcp_servers` / `hooks` 設定を削除し、空のサンドボックスディレクトリで実行します。
 - Cindy が `session/new` で渡す HTTP MCP サーバー（例 `cindy_exec`、`cindy_helper`）のみ利用可能で、非 MCP ツール呼び出しはブロックしてタスクをフェイルクローズします。
-- `.env` / 認証情報 / モデルキャッシュを読み取り専用シンボリックリンクで使い捨てプロファイルに共有し、終了時に一時プロファイルと bootstrap 記録を削除します。
-- ゲスト共有（`--cindy-guest-workspace`）と SSH/HTTP モードでのリモート呼び出しはまだ非対応で、フェイルクローズで終了します。
+- `.env` / 認証情報 / モデルキャッシュを元プロファイルからシンボリックリンクで共有し、終了時に一時プロファイルと bootstrap 記録を削除します。
+- ゲスト共有（`--cindy-guest-workspace`）と HTTP API モードのリモート呼び出しは引き続き非対応で、フェイルクローズで終了します。
 
 ## Cindy プロバイダー同期
 

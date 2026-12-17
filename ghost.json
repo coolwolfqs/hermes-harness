@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -57,7 +57,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.8.0：M1 Provider 全量联动与同步预览（syncScope: url / url+models / full、模型清单同步、full 默认模型校正、预览不写文件）。M2 Profile 自动发现与环境探测（本机 profile 下拉、Hermes 默认 profile、SSH 远端 profile 与环境探测、HTTP 版本/能力/模型目录/remoteWorkspace 探测）。M3 体检中心与脱敏诊断报告（运行时探测、Profile 权限、Cindy 供应商与同步、模型发现、MCP 策略检查及脱敏报告复制）。M4 兼容性测试与发布准备：统一 npm run check/test/verify 验证脚本、跨平台路径/配置/SSH 冒烟测试、多语言 README（en/zh-CN/ja/ko）与文档同步。",
+  "releaseNotes": "1.9.0：新增 SSH 同账号远程工作区。SSH 远端任务通过 --cindy-remote-workspace 自动创建临时隔离 profile（裁剪个人插件/MCP/hooks、platform_toolsets.acp 置空、凭据只读符号链接、退出清理），并在临时配置写入 gateway.standalone: true，使临时 named profile 启动自己的短生命周期 gateway，不依赖远端默认 gateway 的 multiplex 列表，也不需要修改 Hermes 源码、默认 profile 或 systemd gateway。SSH 模式现已上报 remoteWorkspace: true；HTTP 与访客工作区仍不支持。",
   "readme": {
     "en": "README.md",
     "zh-CN": "README.zh-CN.md",

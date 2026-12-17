@@ -148,7 +148,7 @@ async function doPublish(force) {
     Object.assign(entry, { available: false, reason: 'hermes-unavailable', message: String((st && st.error) || 'hermes check failed').slice(0, 200) });
   } else {
     entry.available = true;
-    if (st.mode === 'local') entry.remoteWorkspace = true;
+    if (st.mode === 'local' || st.mode === 'ssh') entry.remoteWorkspace = true;
     entry.modes = st.mode === 'http' ? ['default'] : ['default', 'acceptEdits'];
     entry.defaultMode = 'default';
     const v = /v(\d+\.\d+\.\d+)/.exec(st.output || '');

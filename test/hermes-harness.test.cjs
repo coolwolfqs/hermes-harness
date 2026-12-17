@@ -375,7 +375,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'syncPreview') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, scope: req.params.syncScope, baseUrl: 'http://10.1.1.22:3000/v1', changes: [{ kind: 'baseUrl', path: 'providers.newapi.base_url', from: 'old', to: 'http://10.1.1.22:3000/v1' }], models: null, warnings: [] } };
           if (req.method === 'listProfiles') return { ok: true, result: { ok: true, profiles: [{ id: 'default', exists: true }, { id: 'work', exists: true }] } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
-          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.8.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
+          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.9.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
         },
       },
@@ -578,7 +578,7 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
       baseUrl: remoteUrl, allowInsecureHttp: true,
     } });
     assert.equal(diag.result.mode, 'http');
-    assert.equal(diag.result.pluginVersion, '1.8.0');
+    assert.equal(diag.result.pluginVersion, '1.9.0');
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').ok, true);
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '2 models');
     assert.equal(diag.result.checks.find((c) => c.id === 'mcp').ok, true);
@@ -1787,7 +1787,7 @@ process.exit(1);
     assert.equal(probe.result.home, '/home/tester');
     assert.equal(probe.result.version, 'Hermes Agent v1.2.3');
     assert.deepEqual(probe.result.profiles, ['default', 'work']);
-    assert.equal(probe.result.remoteWorkspace.supported, false);
+    assert.equal(probe.result.remoteWorkspace.supported, true);
     assert.deepEqual(probe.result.checks.map((c) => c.id), ['home', 'hermes', 'profiles', 'acp']);
     assert.ok(probe.result.checks.every((c) => c.ok));
     const logged = JSON.parse(fs.readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('ARGV ')).slice(5));
@@ -1845,7 +1845,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const diag = await worker.call('runDiagnostics', { config: {} });
     assert.equal(diag.result.ok, true);
     assert.equal(diag.result.mode, 'local');
-    assert.equal(diag.result.pluginVersion, '1.8.0');
+    assert.equal(diag.result.pluginVersion, '1.9.0');
     assert.deepEqual(diag.result.checks.map((c) => c.id), [
       'profiles', 'hermes', 'acp', 'profileConfig', 'cindyProvider', 'sync', 'modelDiscovery', 'mcp',
     ]);
@@ -1853,7 +1853,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '1 models');
     assert.equal(diag.result.remoteWorkspace.supported, true);
     assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
-    assert.match(diag.result.report, /pluginVersion: 1\.8\.0/);
+    assert.match(diag.result.report, /pluginVersion: 1\.9\.0/);
     assert.match(diag.result.report, /- \[OK\] profileConfig:/);
     assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
     assert.ok(!diag.result.report.includes('identity'));
@@ -2043,4 +2043,53 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   assert.equal(code, 78, 'stderr=' + err);
   assert.match(err, /remote workspace violation: blocked non-MCP tool_call/);
   assert.match(fs.readFileSync(log, 'utf8'), /CLEANUP/);
+});
+
+
+test('logic page advertises remoteWorkspace for SSH mode', async () => {
+  const vm = require('node:vm');
+  const putBodies = [];
+  let hostHandler = null;
+  class FakeBroadcastChannel {
+    constructor() { this.name = 'hermes-harness'; }
+    postMessage() {}
+    close() {}
+  }
+  const context = {
+    console,
+    Date,
+    Math,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    BroadcastChannel: FakeBroadcastChannel,
+    cindy: {
+      node: {
+        async request(req) {
+          if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'ssh' } };
+          if (req.method === 'models') return { ok: true, result: [] };
+          if (req.method === 'http/configure') return { ok: true, result: { ok: false, active: false } };
+          if (req.method === 'syncFromCindy') return { ok: true, result: { ok: true, source: 'cindy', changed: false, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' } };
+          return { ok: false, message: 'unknown' };
+        },
+      },
+      onHostMessage(fn) { hostHandler = fn; },
+      async send() {},
+    },
+    async fetch(url, opts) {
+      if (url === '/harnesses' && opts && opts.method === 'PUT') {
+        putBodies.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, async text() { return ''; } };
+      }
+      return { ok: true, status: 200, async text() { return ''; } };
+    },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8'), context, { filename: 'main.js' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.ok(putBodies.length >= 1);
+  assert.equal(putBodies[0].harnesses[0].available, true);
+  assert.equal(putBodies[0].harnesses[0].remoteWorkspace, true);
+  assert.equal(putBodies[0].harnesses[0].modes.length, 2);
+  assert.ok(hostHandler);
 });
