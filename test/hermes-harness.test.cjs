@@ -114,6 +114,9 @@ test('config defaults, environment fallback, validation and persistence', () => 
   assert.equal(sshDefaults.ok, true);
   assert.equal(sshDefaults.config.sshCwd, '');
   assert.equal(config.DEFAULTS.syncScope, 'url');
+  assert.equal(config.DEFAULTS.cindyProviderId, '');
+  assert.equal(config.validateConfig({ mode: 'local', cindyProviderId: '' }).config.cindyProviderId, '');
+  assert.equal(config.validateConfig({ mode: 'local', cindyProviderId: 'newapi' }).config.cindyProviderId, 'newapi');
   assert.equal(config.validateConfig({ mode: 'local', syncScope: 'url+models' }).config.syncScope, 'url+models');
   assert.equal(config.validateConfig({ mode: 'local', syncScope: 'full' }).ok, true);
   assert.equal(config.validateConfig({ mode: 'local', syncScope: 'other' }).error, 'invalid-syncScope');
@@ -428,6 +431,11 @@ test('logic page relays settings requests and publishes harness state', async ()
   assert.equal(preview.preview.changed, true);
   assert.equal(preview.preview.scope, 'url+models');
   assert.equal(preview.preview.changes[0].kind, 'baseUrl');
+
+  await channel.onmessage({ data: { type: 'sync-preview', reqId: 'preview-auto', providerId: '', syncScope: 'url' } });
+  const autoPreview = posted.find((m) => m.reqId === 'preview-auto');
+  assert.equal(autoPreview.ok, true);
+  assert.ok(calls.some((c) => c.method === 'syncPreview' && c.params && c.params.providerId === '' && c.params.syncScope === 'url'));
 
   await channel.onmessage({ data: { type: 'profile-list', reqId: 'profiles-1' } });
   const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
@@ -2131,6 +2139,81 @@ test('worker lists Cindy providers with runtime summary and filtered model count
       { id: 'broken', name: 'Broken', baseUrl: '', runtimeKeys: [], modelCount: 0, invalid: true },
     ]);
     assert.ok(!JSON.stringify(result.result).includes('secret-auth'));
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('worker auto-matches Cindy provider from Hermes profile provider and falls back cleanly', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileFile = path.join(profileDir, 'config.yaml');
+  fs.writeFileSync(profileFile, 'model:\n  provider: cc-local\n  base_url: http://old/v1\nproviders:\n  cc-local:\n    base_url: http://old/v1\n');
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)');
+  const insert = db.prepare('INSERT INTO custom_providers (id,name,runtimes,sort_order) VALUES (?,?,?,?)');
+  insert.run('newapi', 'Locl-API', JSON.stringify({ pi: { baseUrl: 'http://newapi/v1', models: [{ id: 'm1' }] } }), 0);
+  insert.run('cc-local', 'CC Local', JSON.stringify({ 'claude-code': { baseUrl: 'http://cc-local/v1', models: [{ id: 'm2' }] } }), 1);
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  const baseCfg = config.validateConfig({
+    mode: 'local', profile: 'work', hermesPath: '', cindyProviderId: '', syncScope: 'url',
+  });
+  config.writeConfig(baseCfg.config, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    // Auto-match by exact provider id from model.provider.
+    const listed = await worker.call('listCindyProviders', {});
+    assert.equal(listed.result.ok, true);
+    assert.equal(listed.result.autoProviderId, 'cc-local');
+    assert.equal(listed.result.autoSource, 'hermes-profile');
+    assert.equal(listed.result.hermesProvider, 'cc-local');
+
+    const autoPreview = await worker.call('syncPreview', { providerId: '', syncScope: 'url' });
+    assert.equal(autoPreview.result.ok, true);
+    assert.equal(autoPreview.result.providerId, 'cc-local');
+    assert.equal(autoPreview.result.auto, true);
+    assert.equal(autoPreview.result.autoSource, 'hermes-profile');
+    assert.ok(autoPreview.result.changes.some((c) => c.kind === 'baseUrl' && c.path === 'providers.cc-local.base_url' && c.to === 'http://cc-local/v1'));
+
+    const autoSync = await worker.call('syncFromCindy', {});
+    assert.equal(autoSync.result.ok, true);
+    assert.equal(autoSync.result.providerId, 'cc-local');
+    assert.equal(autoSync.result.auto, true);
+    assert.equal(autoSync.result.autoSource, 'hermes-profile');
+    assert.equal(yamlSync.getScalar(fs.readFileSync(profileFile, 'utf8'), ['providers', 'cc-local', 'base_url']), 'http://cc-local/v1');
+
+    // Auto-match by display name (case-insensitive).
+    fs.writeFileSync(profileFile, 'model:\n  provider: "CC Local"\n');
+    const byName = await worker.call('listCindyProviders', {});
+    assert.equal(byName.result.autoProviderId, 'cc-local');
+    assert.equal(byName.result.autoSource, 'hermes-profile');
+
+    // No Hermes match and no explicit config -> default newapi fallback.
+    fs.writeFileSync(profileFile, 'model:\n  provider: unknown-provider\n');
+    const fallback = await worker.call('listCindyProviders', {});
+    assert.equal(fallback.result.autoProviderId, 'newapi');
+    assert.equal(fallback.result.autoSource, 'default-newapi');
+
+    // Explicit configured provider is respected when Hermes profile has no match.
+    config.writeConfig(Object.assign({}, baseCfg.config, { cindyProviderId: 'cc-local' }), { settingsFile: settings });
+    const configured = await worker.call('listCindyProviders', {});
+    assert.equal(configured.result.autoProviderId, 'cc-local');
+    assert.equal(configured.result.autoSource, 'configured');
+    const explicitPreview = await worker.call('syncPreview', { syncScope: 'url' });
+    assert.equal(explicitPreview.result.providerId, 'cc-local');
+    assert.equal(explicitPreview.result.auto, false);
+    // Empty form override still uses auto-match resolution (configured fallback here).
+    const overrideAuto = await worker.call('syncPreview', { providerId: '', syncScope: 'url' });
+    assert.equal(overrideAuto.result.auto, true);
+    assert.equal(overrideAuto.result.providerId, 'cc-local');
+    assert.equal(overrideAuto.result.autoSource, 'configured');
   } finally {
     worker.stop();
   }

@@ -28,7 +28,7 @@ const DEFAULTS = Object.freeze({
   sshProfile: '',
   baseUrl: '',
   allowInsecureHttp: false,
-  cindyProviderId: 'newapi',
+  cindyProviderId: '',
   syncScope: 'url',
 });
 
@@ -173,6 +173,7 @@ function cleanField(key, value, errors) {
     return undefined;
   }
   if (key === 'cindyProviderId') {
+    if (!v) return '';
     if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v)) return v;
     errors.push('cindyProviderId');
     return undefined;

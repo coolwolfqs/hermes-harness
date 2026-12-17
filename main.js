@@ -275,7 +275,7 @@ if (channel) {
       }
       if (msg.type === 'sync-preview') {
         const params = {};
-        if (typeof msg.providerId === 'string' && msg.providerId.trim()) params.providerId = msg.providerId.trim();
+        if (typeof msg.providerId === 'string') params.providerId = msg.providerId.trim();
         if (typeof msg.syncScope === 'string' && msg.syncScope.trim()) params.syncScope = msg.syncScope.trim();
         const r = await cindy.node.request({ method: 'syncPreview', params });
         if (!r.ok) {

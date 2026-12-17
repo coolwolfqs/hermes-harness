@@ -22,7 +22,7 @@
 | `mode` | `local` | `local`、`ssh` 或 `http` |
 | `profile` | `cindy` | 本机模式使用的 Hermes profile；设为 `default` 使用 Hermes 默认 profile（不带 `-p`） |
 | `hermesPath` | 空 | 可选的 `hermes` 可执行文件绝对路径；保存前会运行 `hermes --version` 校验 |
-| `cindyProviderId` | `newapi` | 要同步的 Cindy 供应商 ID |
+| `cindyProviderId` | 空 | 要同步的 Cindy 供应商 ID；空值表示自动匹配（跟随 Hermes profile 的 `model.provider`，其次已配置供应商，最后 `newapi`/首个有效供应商） |
 | `syncScope` | `url` | 同步范围：`url` 仅同步地址；`url+models` 同时同步聊天模型清单；`full` 再校正默认模型 |
 | `sshHost` | 空 | SSH 模式目标，格式 `user@host`；SSH 模式必填 |
 | `sshCwd` | 空 | SSH 模式下的远程会话工作目录（绝对路径）；留空时通过 SSH 查询远端 `$HOME` |
@@ -59,7 +59,7 @@
 
 ## Cindy 供应商配置同步
 
-插件常驻运行时会以只读方式查询 Cindy 本地 custom_providers 表中设置的供应商（默认 `newapi`），以该供应商的 `baseUrl` 为准，写回 Hermes profile `config.yaml` 中的 `model.base_url`（当 profile 使用该 provider 时）和 `providers.<id>.base_url`。同步会在插件启动、模型选择器刷新、保存设置时以及启用期间每 60 秒检查一次。只同步地址，不读写 API key；密钥仍由 Hermes profile 自己的 `.env` 提供。
+插件常驻运行时会以只读方式查询 Cindy 本地 custom_providers 表中选定的供应商。设置页的供应商下拉列表由 `listCindyProviders` 提供；默认的“自动匹配”选项优先跟随 Hermes profile 的 `model.provider`（按 ID 或显示名匹配），其次回退到已配置供应商，最后回退到 `newapi` 或首个有效供应商。，以该供应商的 `baseUrl` 为准，写回 Hermes profile `config.yaml` 中的 `model.base_url`（当 profile 使用该 provider 时）和 `providers.<id>.base_url`。同步会在插件启动、模型选择器刷新、保存设置时以及启用期间每 60 秒检查一次。只同步地址，不读写 API key；密钥仍由 Hermes profile 自己的 `.env` 提供。
 
 同步健壮性：查询前检查 `custom_providers` 表与 `runtimes` 列，区分 `cindy-db-not-found`、`cindy-schema-unsupported`、`provider-base-url-invalid` 等错误；SQLite 以只读方式打开并设置 `busy_timeout`。YAML 写回支持带引号的标量、行尾注释和 CRLF，保留原有换行风格、文件权限与并发修改重试；失败时返回 `config-busy` / `config-write-failed`，不破坏原文件。
 

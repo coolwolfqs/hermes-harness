@@ -22,7 +22,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 | `mode` | `local` | `local` / `ssh` / `http` |
 | `profile` | `cindy` | 로컬 모드 프로필. `default`는 Hermes 기본 프로필(`-p` 없음) |
 | `hermesPath` | 비어 있음 | `hermes` 실행 파일의 절대 경로(선택). 저장 전에 `hermes --version`으로 확인 |
-| `cindyProviderId` | `newapi` | Hermes 프로필로 동기화할 Cindy 공급자 ID |
+| `cindyProviderId` | 비어 있음 | Hermes 프로필로 동기화할 Cindy 공급자 ID. 비어 있으면 자동 일치(Hermes 프로필 `model.provider`, 다음 설정된 공급자, 마지막으로 `newapi`/첫 번째 유효 공급자) |
 | `syncScope` | `url` | 동기화 범위: `url`은 URL만, `url+models`는 채팅 모델 목록도, `full`은 기본 모델도 보정 |
 | `sshHost` | 비어 있음 | SSH 대상(`user@host`). SSH 모드에서 필수 |
 | `sshCwd` | 비어 있음 | 원격 세션 작업 디렉터리(절대 경로). 비우면 SSH로 원격 `$HOME` 확인 |
@@ -59,7 +59,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 ## Cindy 공급자 동기화
 
-플러그인이 상주하는 동안 Cindy 로컬 `custom_providers` 테이블(읽기 전용)에서 설정 공급자(기본 `newapi`)를 읽어 `baseUrl`을 기준으로 Hermes 프로필 `config.yaml`의 `model.base_url`(프로필이 해당 공급자를 사용하는 경우)과 `providers.<id>.base_url`을 업데이트합니다. 동기화는 플러그인 시작, 모델 선택기 새로고침, 설정 저장, 활성 기간 60초마다 실행됩니다. URL만 동기화하며 API 키는 Hermes 프로필 자체 `.env`에 남습니다.
+플러그인이 상주하는 동안 Cindy 로컬 `custom_providers` 테이블(읽기 전용)에서 선택한 공급자를 읽습니다. 설정 페이지 공급자 목록은 `listCindyProviders`에서 제공하며, 기본 자동 일치 옵션은 Hermes 프로필의 `model.provider`(ID 또는 표시 이름 일치), 다음 설정된 공급자, 마지막으로 `newapi` 또는 첫 번째 유효 공급자 순으로 대체합니다. `baseUrl`을 기준으로 Hermes 프로필 `config.yaml`의 `model.base_url`(프로필이 해당 공급자를 사용하는 경우)과 `providers.<id>.base_url`을 업데이트합니다. 동기화는 플러그인 시작, 모델 선택기 새로고침, 설정 저장, 활성 기간 60초마다 실행됩니다. URL만 동기화하며 API 키는 Hermes 프로필 자체 `.env`에 남습니다.
 
 동기화 강화: worker는 읽기 전에 `custom_providers` 테이블과 `runtimes` 컬럼을 확인하고 `cindy-db-not-found`, `cindy-schema-unsupported`, `provider-base-url-invalid` 등의 오류를 구분합니다. SQLite는 읽기 전용으로 열고 `busy_timeout`을 설정합니다. YAML 쓰기는 따옴표 스칼라, 인라인 주석, CRLF를 지원하며 줄바꿈 스타일, 파일 권한, 동시 수정 재시도를 유지합니다. 실패 시 `config-busy` / `config-write-failed`를 반환하고 원본 파일을 손상시키지 않습니다.
 

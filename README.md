@@ -22,7 +22,7 @@ Settings are stored in the platform user data directory (macOS `~/Library/Applic
 | `mode` | `local` | `local`, `ssh`, or `http` |
 | `profile` | `cindy` | Profile for local mode; `default` uses Hermes' default profile (no `-p` flag) |
 | `hermesPath` | empty | Optional absolute path to the `hermes` executable; checked with `hermes --version` before saving |
-| `cindyProviderId` | `newapi` | Cindy provider ID to sync into the Hermes profile |
+| `cindyProviderId` | empty | Cindy provider ID to sync; empty means auto-match (Hermes profile `model.provider`, then configured fallback, then `newapi`/first provider) |
 | `syncScope` | `url` | Sync scope: `url` only; `url+models` also syncs the chat model list; `full` also reconciles the default model |
 | `sshHost` | empty | SSH target for SSH mode (`user@host`); required in SSH mode |
 | `sshCwd` | empty | Session working directory on the remote node (absolute path); empty resolves the remote `$HOME` over SSH |
@@ -59,7 +59,7 @@ Isolation rules in both modes:
 
 ## Cindy provider sync
 
-When the plugin is resident it periodically reads the configured Cindy provider (default `newapi`) from Cindy's local custom_providers table (read-only) with the provider's `baseUrl` as the source of truth, then updates `model.base_url` (when the profile uses that provider) and `providers.<id>.base_url` in the Hermes profile `config.yaml`. Sync runs on plugin start, model-picker refresh, settings save and every 60 seconds while the plugin is enabled. Only the URL is synced; API keys stay in the Hermes profile's own `.env`.
+When the plugin is resident it periodically reads the selected Cindy provider from Cindy's local custom_providers table. The settings provider dropdown is populated by `listCindyProviders`; the default Auto-match option follows the Hermes profile's `model.provider` (matched by ID or display name), then falls back to a configured provider, then `newapi` or the first valid provider. (read-only) with the provider's `baseUrl` as the source of truth, then updates `model.base_url` (when the profile uses that provider) and `providers.<id>.base_url` in the Hermes profile `config.yaml`. Sync runs on plugin start, model-picker refresh, settings save and every 60 seconds while the plugin is enabled. Only the URL is synced; API keys stay in the Hermes profile's own `.env`.
 
 Sync hardening: the worker checks for the `custom_providers` table and `runtimes` column before reading and reports distinct errors such as `cindy-db-not-found`, `cindy-schema-unsupported` and `provider-base-url-invalid`; SQLite is opened read-only with `busy_timeout`. YAML writes handle quoted scalars, inline comments and CRLF while preserving line-ending style, file permissions and concurrent-modification retries; failures return `config-busy` / `config-write-failed` without corrupting the original file.
 

@@ -557,14 +557,74 @@ function summarizeCindyProvider(row) {
   return { id, name, baseUrl, runtimeKeys, modelCount: models.length, invalid: !baseUrl };
 }
 
-function listCindyProviders() {
+function hermesProfileProvider(cfg) {
+  const file = profileConfigPath((cfg && cfg.profile) || 'default');
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    const provider = String(getScalar(text, ['model', 'provider']) || '').trim();
+    if (provider) return { provider, source: 'model.provider' };
+    const providers = getMappingKeys(text, ['providers']) || [];
+    if (providers.length === 1) return { provider: String(providers[0]).trim(), source: 'providers' };
+  } catch { /* profile config not readable */ }
+  return { provider: '', source: '' };
+}
+
+function findCindyProviderMatch(providers, hermesProvider) {
+  const name = String(hermesProvider || '').trim();
+  if (!name) return null;
+  const lower = name.toLowerCase();
+  return providers.find((p) => String(p.id || '').toLowerCase() === lower)
+    || providers.find((p) => p.name && String(p.name).toLowerCase() === lower)
+    || null;
+}
+
+function autoMatchCindyProvider(providers, cfg) {
+  const list = Array.isArray(providers) ? providers : [];
+  const valid = list.filter((p) => p && p.id && !p.invalid);
+  const hermes = hermesProfileProvider(cfg);
+  const hermesMatch = findCindyProviderMatch(valid, hermes.provider);
+  if (hermesMatch) {
+    return {
+      autoProviderId: hermesMatch.id,
+      autoSource: 'hermes-profile',
+      hermesProvider: hermes.provider,
+      hermesProviderSource: hermes.source,
+    };
+  }
+  const configured = String((cfg && cfg.cindyProviderId) || '').trim();
+  if (configured) {
+    const configuredMatch = valid.find((p) => p.id === configured);
+    if (configuredMatch) {
+      return { autoProviderId: configuredMatch.id, autoSource: 'configured', hermesProvider: hermes.provider, hermesProviderSource: hermes.source };
+    }
+  }
+  const fallback = valid.find((p) => p.id === 'newapi') || valid[0];
+  if (fallback) {
+    return {
+      autoProviderId: fallback.id,
+      autoSource: fallback.id === 'newapi' ? 'default-newapi' : 'first-provider',
+      hermesProvider: hermes.provider,
+      hermesProviderSource: hermes.source,
+    };
+  }
+  return {
+    autoProviderId: configured || 'newapi',
+    autoSource: 'fallback',
+    hermesProvider: hermes.provider,
+    hermesProviderSource: hermes.source,
+  };
+}
+
+function listCindyProviders(cfg) {
   let DatabaseSync;
   try { ({ DatabaseSync } = require('node:sqlite')); } catch { return { ok: false, error: 'sqlite-unavailable' }; }
   const files = paths.cindyDbCandidates();
   if (!files.length) return { ok: false, error: 'cindy-db-not-found' };
+  const activeCfg = cfg || readConfig();
   let sawValidDb = false;
   let sawSchemaIssue = false;
   let lastError = '';
+  let foundProviders = null;
   for (const file of files) {
     let db = null;
     try {
@@ -584,16 +644,50 @@ function listCindyProviders() {
       const order = columns.some((col) => col && col.name === 'sort_order') ? ' ORDER BY sort_order, id' : ' ORDER BY id';
       const rows = db.prepare('SELECT id, name, runtimes FROM custom_providers' + order).all();
       const providers = rows.map(summarizeCindyProvider).filter(Boolean);
-      if (providers.length) return { ok: true, providers };
+      if (providers.length) { foundProviders = providers; break; }
     } catch (e) {
       lastError = String((e && e.message) || e).slice(0, 200);
     } finally {
       try { if (db) db.close(); } catch { /* ignore */ }
     }
   }
-  if (sawValidDb) return { ok: true, providers: [] };
-  if (sawSchemaIssue) return { ok: false, error: 'cindy-schema-unsupported' };
-  return { ok: false, error: 'cindy-provider-read-failed', message: lastError };
+  if (!foundProviders && !sawValidDb) {
+    if (sawSchemaIssue) return { ok: false, error: 'cindy-schema-unsupported' };
+    return { ok: false, error: 'cindy-provider-read-failed', message: lastError };
+  }
+  const providers = foundProviders || [];
+  const auto = autoMatchCindyProvider(providers, activeCfg);
+  return Object.assign({ ok: true, providers }, auto);
+}
+
+function resolveEffectiveProvider(override, cfg) {
+  const activeCfg = cfg || readConfig();
+  const explicit = override !== undefined
+    ? String(override == null ? '' : override).trim()
+    : String(activeCfg.cindyProviderId || '').trim();
+  if (explicit) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(explicit)) {
+      return { ok: false, error: 'invalid-provider', providerId: explicit, auto: false };
+    }
+    return { ok: true, providerId: explicit, auto: false, autoSource: 'explicit', hermesProvider: '' };
+  }
+  const listed = listCindyProviders(activeCfg);
+  if (!listed || !listed.ok) {
+    const out = { ok: false, error: (listed && listed.error) || 'cindy-provider-read-failed', auto: true };
+    if (listed && listed.message) out.message = listed.message;
+    return out;
+  }
+  const providerId = listed.autoProviderId || 'newapi';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) {
+    return { ok: false, error: 'invalid-provider', providerId, auto: true };
+  }
+  return {
+    ok: true,
+    providerId,
+    auto: true,
+    autoSource: listed.autoSource || 'fallback',
+    hermesProvider: listed.hermesProvider || '',
+  };
 }
 
 function parseSyncScope(value) {
@@ -714,8 +808,15 @@ function planForOutput(plan) {
 
 async function syncPreview(params) {
   const cfg = readConfig();
-  const providerId = String((params && params.providerId) || cfg.cindyProviderId || 'newapi').trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider' };
+  const override = params && typeof params.providerId === 'string' ? params.providerId : undefined;
+  const resolved = resolveEffectiveProvider(override, cfg);
+  if (!resolved.ok) {
+    const out = { ok: false, error: resolved.error || 'invalid-provider', auto: !!resolved.auto };
+    if (resolved.providerId) out.providerId = resolved.providerId;
+    if (resolved.message) out.message = resolved.message;
+    return out;
+  }
+  const providerId = resolved.providerId;
   const scope = parseSyncScope(params && params.syncScope != null ? params.syncScope : cfg.syncScope);
   if (!scope) return { ok: false, error: 'invalid-syncScope' };
   const lookup = readCindyProviderBaseUrl(providerId);
@@ -728,15 +829,26 @@ async function syncPreview(params) {
   const file = readProfileConfig(cfg);
   if (!file.ok) return { ok: false, error: file.error, providerId };
   const plan = buildSyncPlan(cfg, providerId, scope, lookup, file);
-  return planForOutput(plan);
+  return Object.assign(planForOutput(plan), {
+    auto: resolved.auto,
+    autoSource: resolved.autoSource,
+    hermesProvider: resolved.hermesProvider,
+  });
 }
 
 async function syncFromCindy() {
   const cfg = readConfig();
-  const providerId = String(cfg.cindyProviderId || 'newapi').trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider', providerId };
+  const resolved = resolveEffectiveProvider(undefined, cfg);
+  if (!resolved.ok) {
+    const out = { ok: false, error: resolved.error || 'invalid-provider', auto: !!resolved.auto };
+    if (resolved.providerId) out.providerId = resolved.providerId;
+    if (resolved.message) out.message = resolved.message;
+    return out;
+  }
+  const providerId = resolved.providerId;
   const scope = parseSyncScope(cfg.syncScope || 'url');
   if (!scope) return { ok: false, error: 'invalid-syncScope', providerId };
+  const autoMeta = { auto: resolved.auto, autoSource: resolved.autoSource, hermesProvider: resolved.hermesProvider };
   let lookup;
   try { lookup = readCindyProviderBaseUrl(providerId); }
   catch (e) {
@@ -752,7 +864,7 @@ async function syncFromCindy() {
     const file = readProfileConfig(cfg);
     if (!file.ok) return { ok: false, error: file.error, providerId };
     const plan = buildSyncPlan(cfg, providerId, scope, lookup, file);
-    if (!plan.changed) return Object.assign({ source: 'cindy' }, planForOutput(plan));
+    if (!plan.changed) return Object.assign({ source: 'cindy' }, planForOutput(plan), autoMeta);
     let after;
     try { after = fs.statSync(file.file); } catch { return { ok: false, error: 'config-not-found', providerId }; }
     if (after.mtimeMs !== file.stat.mtimeMs || after.size !== file.stat.size) {
@@ -770,7 +882,7 @@ async function syncFromCindy() {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       return { ok: false, error: 'config-write-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
     }
-    return Object.assign({ source: 'cindy' }, planForOutput(plan));
+    return Object.assign({ source: 'cindy' }, planForOutput(plan), autoMeta);
   }
   return { ok: false, error: 'config-busy', providerId };
 }
@@ -1138,10 +1250,15 @@ async function runDiagnostics(params, request) {
     }
   }
 
-  const providerId = String(cfg.cindyProviderId || 'newapi').trim();
+  const resolvedProvider = resolveEffectiveProvider(undefined, cfg);
+  const providerId = resolvedProvider.ok ? resolvedProvider.providerId : String(cfg.cindyProviderId || 'newapi').trim();
   let lookup = null;
-  try { lookup = readCindyProviderBaseUrl(providerId); }
-  catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+  if (resolvedProvider.ok) {
+    try { lookup = readCindyProviderBaseUrl(providerId); }
+    catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+  } else {
+    lookup = { ok: false, error: resolvedProvider.error || 'provider-not-found', message: resolvedProvider.message };
+  }
   if (lookup && lookup.ok && lookup.baseUrl) {
     const count = Array.isArray(lookup.models) ? lookup.models.length : 0;
     checks.push({ id: 'cindyProvider', ok: true, value: providerId + ' · ' + lookup.baseUrl + ' · ' + count + ' models' });
@@ -1153,7 +1270,7 @@ async function runDiagnostics(params, request) {
   }
 
   try {
-    const sync = await syncPreview({ providerId, syncScope: cfg.syncScope || 'url' });
+    const sync = await syncPreview({ providerId: resolvedProvider.ok ? providerId : '', syncScope: cfg.syncScope || 'url' });
     if (sync && sync.ok) {
       checks.push({
         id: 'sync', ok: true,

@@ -22,7 +22,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 | `mode` | `local` | `local` / `ssh` / `http` |
 | `profile` | `cindy` | ローカルモードのプロファイル。`default` は Hermes デフォルトプロファイル（`-p` なし） |
 | `hermesPath` | 空 | `hermes` 実行ファイルの絶対パス（任意）。保存前に `hermes --version` で確認 |
-| `cindyProviderId` | `newapi` | Hermes プロファイルへ同期する Cindy プロバイダー ID |
+| `cindyProviderId` | 空 | Hermes プロファイルへ同期する Cindy プロバイダー ID。空は自動一致（Hermes プロファイルの `model.provider`、次に設定済みプロバイダー、最後に `newapi`/最初の有効なプロバイダー） |
 | `syncScope` | `url` | 同期範囲: `url` は URL のみ、`url+models` はチャットモデル一覧も同期、`full` は既定モデルも補正 |
 | `sshHost` | 空 | SSH ターゲット（`user@host`）。SSH モードでは必須 |
 | `sshCwd` | 空 | リモートのセッション作業ディレクトリ（絶対パス）。空なら SSH でリモート `$HOME` を解決 |
@@ -59,7 +59,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 ## Cindy プロバイダー同期
 
-プラグイン常駐中は、Cindy ローカル `custom_providers` テーブル（読み取り専用）から設定プロバイダー（既定 `newapi`）を取得し、`baseUrl` を正として Hermes プロファイル `config.yaml` の `model.base_url`（プロファイルがそのプロバイダーを使う場合）と `providers.<id>.base_url` を更新します。同期はプラグイン起動、モデルピッカー更新、設定保存、有効期間中 60 秒ごとに実行されます。URL のみ同期し、API キーは Hermes プロファイル自身の `.env` に残します。
+プラグイン常駐中は、Cindy ローカル `custom_providers` テーブル（読み取り専用）から選択したプロバイダーを取得します。設定ページのプロバイダー一覧は `listCindyProviders` から取得し、既定の自動一致は Hermes プロファイルの `model.provider`（ID または表示名で一致）、次に設定済みプロバイダー、最後に `newapi` または最初の有効なプロバイダーへフォールバックします。、`baseUrl` を正として Hermes プロファイル `config.yaml` の `model.base_url`（プロファイルがそのプロバイダーを使う場合）と `providers.<id>.base_url` を更新します。同期はプラグイン起動、モデルピッカー更新、設定保存、有効期間中 60 秒ごとに実行されます。URL のみ同期し、API キーは Hermes プロファイル自身の `.env` に残します。
 
 同期の堅牢化: worker は読み取り前に `custom_providers` テーブルと `runtimes` 列を確認し、`cindy-db-not-found`、`cindy-schema-unsupported`、`provider-base-url-invalid` などのエラーを区別します。SQLite は読み取り専用で開き `busy_timeout` を設定します。YAML 書き戻しは引用符付きスカラー、末尾コメント、CRLF に対応し、改行スタイル、ファイル権限、同時変更のリトライを保持します。失敗時は `config-busy` / `config-write-failed` を返し、元ファイルを壊しません。
 
