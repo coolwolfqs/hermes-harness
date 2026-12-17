@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.9.0：新增 SSH 同账号远程工作区，自动创建临时隔离 profile，并在临时配置写入 gateway.standalone: true 使临时 named profile 启动独立短生命周期 gateway，避免远端单 profile gateway 的 multiplex 限制（不修改 Hermes 源码、默认 profile、systemd gateway）。新增 Cindy 供应商列表 RPC 与设置页下拉选择器：支持只读读取 custom_providers 的供应商 id、名称、baseUrl、runtimeKeys 与聊天模型数；新增自动匹配逻辑（优先 Hermes profile 的 model.provider，其次已配置供应商，再回退 newapi/首个有效供应商），并在供应商不在 Cindy 列表或列表读取失败时显示提示并保留当前配置值；同步预览、同步、诊断中心与页面均支持自动匹配结果。",
+  "releaseNotes": "1.10.0：补齐同步与诊断运维能力，并增强 HTTP API 模式。新增同步历史（脱敏、最近 20 条、可清空）、立即同步、配置 YAML 滚动备份（最近 10 份）与二次确认恢复；新增体检修复建议与脱敏体检历史（最近 10 次）；模型目录落盘缓存支持 worker 重启复用、TTL 后台自动刷新、失败退避重试与旧缓存回退；诊断报告支持保存为 txt；设置页补齐供应商自动匹配联动、缺失提示、四语言元数据与完整交互测试；HTTP API 检查与模型目录请求支持瞬时故障重试，HTTP ACP 支持按模型能力生成推理档位、思考流事件、工具进度更新与磁盘模型缓存回退。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

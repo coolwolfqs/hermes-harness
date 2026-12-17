@@ -386,7 +386,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'diagnosticsHistory') return { ok: true, result: { ok: true, entries: [{ at: 1797488000000, ok: false, mode: 'local', error: 'invalid-profile' }] } };
           if (req.method === 'clearDiagnosticsHistory') return { ok: true, result: { ok: true, entries: [] } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
-          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.9.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
+          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.10.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
         },
       },
@@ -655,7 +655,7 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
       baseUrl: remoteUrl, allowInsecureHttp: true,
     } });
     assert.equal(diag.result.mode, 'http');
-    assert.equal(diag.result.pluginVersion, '1.9.0');
+    assert.equal(diag.result.pluginVersion, require('../ghost.json').version);
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').ok, true);
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '2 models');
     assert.equal(diag.result.checks.find((c) => c.id === 'mcp').ok, true);
@@ -2316,7 +2316,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const diag = await worker.call('runDiagnostics', { config: {} });
     assert.equal(diag.result.ok, true);
     assert.equal(diag.result.mode, 'local');
-    assert.equal(diag.result.pluginVersion, '1.9.0');
+    assert.equal(diag.result.pluginVersion, require('../ghost.json').version);
     assert.deepEqual(diag.result.checks.map((c) => c.id), [
       'profiles', 'hermes', 'acp', 'profileConfig', 'cindyProvider', 'sync', 'modelDiscovery', 'mcp',
     ]);
@@ -2324,7 +2324,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '1 models');
     assert.equal(diag.result.remoteWorkspace.supported, true);
     assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
-    assert.match(diag.result.report, /pluginVersion: 1\.9\.0/);
+    assert.match(diag.result.report, /pluginVersion: 1\.10\.0/);
     assert.match(diag.result.report, /- \[OK\] profileConfig:/);
     assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
     assert.ok(!diag.result.report.includes('identity'));
