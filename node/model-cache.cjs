@@ -235,7 +235,9 @@ function statusFor(cfg, options) {
   if (hasCache) {
     fresh = isFresh(entry, policy, now);
     stale = !fresh;
-    if (!fresh) {
+    if (fresh) {
+      nextRefreshAt = updatedAt + policy.freshTtlMs;
+    } else {
       nextRefreshAt = (lastError && lastAttemptAt)
         ? Math.max(now, lastAttemptAt + policy.failureRetryMs)
         : now;

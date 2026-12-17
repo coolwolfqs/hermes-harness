@@ -1582,6 +1582,158 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 
+test('worker background refresh updates stale disk cache without requests', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-models');
+  const log = path.join(dir, 'models.log');
+  const state = path.join(dir, 'state.txt');
+  const settings = path.join(dir, 'settings.json');
+  const cacheFile = path.join(dir, 'model-cache.json');
+  const modelCache = require('../node/model-cache.cjs');
+  fs.writeFileSync(state, 'fresh-model');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+const model = fs.readFileSync(${JSON.stringify(state)}, 'utf8').trim();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+      sessionId: 'bg-s1',
+      models: { availableModels: [{ modelId: 'custom:newapi:' + model, name: model }] },
+    } }));
+  }
+});
+`;
+  writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'bg', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const cfg = config.readConfig({ settingsFile: settings });
+  const staleAt = Date.now() - 31 * 60 * 1000;
+  modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:old-model', name: 'old-model' }], { modelCacheFile: cacheFile, now: staleAt });
+
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const deadline = Date.now() + 8000;
+    let record = null;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      try {
+        const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+        record = parsed.records[Object.keys(parsed.records)[0]];
+        if (record && Array.isArray(record.models) && record.models[0] && record.models[0].id === 'custom:newapi:fresh-model') break;
+      } catch { /* atomic cache writes */ }
+    }
+    assert.ok(record && record.models[0].id === 'custom:newapi:fresh-model', 'stale cache was not refreshed in background');
+    assert.equal(record.lastError, null);
+    assert.ok(record.updatedAt > staleAt);
+    const status = await worker.call('modelCacheStatus');
+    assert.equal(status.result.fresh, true);
+    assert.equal(status.result.stale, false);
+    assert.equal(status.result.modelCount, 1);
+    assert.ok(status.result.updatedAt > staleAt);
+    assert.equal(status.result.nextRefreshAt, status.result.updatedAt + status.result.ttlMs);
+    const logText = fs.readFileSync(log, 'utf8');
+    assert.ok(logText.split('\n').filter((l) => l.startsWith('ARGV ')).length >= 1);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker background refresh failure keeps old cache and retries after backoff', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-models');
+  const log = path.join(dir, 'models.log');
+  const state = path.join(dir, 'state.txt');
+  const settings = path.join(dir, 'settings.json');
+  const cacheFile = path.join(dir, 'model-cache.json');
+  const modelCache = require('../node/model-cache.cjs');
+  fs.writeFileSync(state, 'FAIL');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+const model = fs.readFileSync(${JSON.stringify(state)}, 'utf8').trim();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    if (model === 'FAIL') {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'discovery failed Authorization: Bearer super-secret' } }));
+    } else {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+        sessionId: 'bg-fail-s1',
+        models: { availableModels: [{ modelId: 'custom:newapi:' + model, name: model }] },
+      } }));
+    }
+  }
+});
+`;
+  writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'bg-fail', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const cfg = config.readConfig({ settingsFile: settings });
+  const staleAt = Date.now() - 31 * 60 * 1000;
+  modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:kept-model', name: 'kept-model' }], { modelCacheFile: cacheFile, now: staleAt });
+
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const readRecord = () => {
+      const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      return parsed.records[Object.keys(parsed.records)[0]];
+    };
+    const deadline = Date.now() + 8000;
+    let record = null;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      record = readRecord();
+      if (record && record.lastError) break;
+    }
+    assert.ok(record && record.lastError, 'background failure was not recorded');
+    assert.deepEqual(record.models, [{ id: 'custom:newapi:kept-model', name: 'kept-model' }]);
+    assert.equal(record.updatedAt, staleAt);
+    assert.ok(!record.lastError.includes('super-secret'), 'background error leaked bearer token');
+    const status = await worker.call('modelCacheStatus');
+    assert.equal(status.result.hasCache, true);
+    assert.equal(status.result.fresh, false);
+    assert.equal(status.result.stale, true);
+    assert.equal(status.result.modelCount, 1);
+    assert.equal(status.result.lastError, record.lastError);
+    assert.equal(status.result.nextRefreshAt, record.lastAttemptAt + status.result.failureRetryMs);
+    assert.equal(status.result.refreshing, false);
+
+    // The stale models are still served during failure backoff.
+    const models = await worker.call('models');
+    assert.deepEqual(models.result, [{ id: 'custom:newapi:kept-model', name: 'kept-model' }]);
+
+    // Simulate a retry after the backoff window; discovery now succeeds and replaces the cache.
+    fs.writeFileSync(state, 'new-model');
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    const key = Object.keys(parsed.records)[0];
+    parsed.records[key].lastAttemptAt = Date.now() - 61 * 1000;
+    fs.writeFileSync(cacheFile, JSON.stringify(parsed) + '\n');
+    const retry = await worker.call('models');
+    assert.deepEqual(retry.result, [{ id: 'custom:newapi:kept-model', name: 'kept-model' }]);
+    const recoverDeadline = Date.now() + 8000;
+    let recovered = null;
+    while (Date.now() < recoverDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      recovered = readRecord();
+      if (recovered && recovered.models && recovered.models[0] && recovered.models[0].id === 'custom:newapi:new-model') break;
+    }
+    assert.ok(recovered && recovered.models[0].id === 'custom:newapi:new-model', 'recovered model cache was not written');
+    assert.equal(recovered.lastError, null);
+  } finally {
+    worker.stop();
+  }
+});
+
 test('worker discovers SSH ACP models with full SSH parameters', async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');

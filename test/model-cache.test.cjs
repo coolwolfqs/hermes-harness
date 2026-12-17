@@ -56,6 +56,7 @@ test('disk cache separates local, ssh and http records with source-specific poli
   assert.equal(localFresh.modelCount, 1);
   assert.equal(localFresh.updatedAt, t0);
   assert.equal(localFresh.ttlMs, cache.POLICIES.local.freshTtlMs);
+  assert.equal(localFresh.nextRefreshAt, t0 + cache.POLICIES.local.freshTtlMs);
 
   const httpFresh = cache.statusFor(httpCfg, { modelCacheFile: file, now: t0 + 2000 + 60 * 1000 });
   assert.equal(httpFresh.source, 'http');

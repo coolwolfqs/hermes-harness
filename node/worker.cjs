@@ -423,8 +423,54 @@ async function discoverAcpModels(cfg) {
 }
 
 const modelsInFlight = new Map();
+let modelRefreshTimer = null;
+let modelRefreshTimerKey = '';
 
-async function refreshModels(cfg, token) {
+function clearModelRefreshTimer() {
+  if (modelRefreshTimer !== null) {
+    try { clearTimeout(modelRefreshTimer); } catch { /* ignore */ }
+    modelRefreshTimer = null;
+  }
+  modelRefreshTimerKey = '';
+}
+
+/**
+ * Schedule the next automatic catalog refresh from disk cache state.
+ * Fresh caches refresh at TTL expiry; stale/failed caches retry on their
+ * failure backoff. Empty caches wait for an explicit models request.
+ * The timer is unref'ed so it never keeps the worker alive by itself.
+ */
+function scheduleModelRefresh(cfg, options) {
+  clearModelRefreshTimer();
+  if (!cfg || typeof setTimeout !== 'function') return null;
+  const status = modelCache.statusFor(cfg, options);
+  if (!status.hasCache && !status.lastError) return null;
+  if (status.source === 'http' && !httpModelToken(null)) return null;
+  const due = typeof status.nextRefreshAt === 'number' ? status.nextRefreshAt : Date.now();
+  const delay = Math.max(25, due - Date.now());
+  const timerKey = modelCache.keyFor(cfg);
+  modelRefreshTimerKey = timerKey;
+  modelRefreshTimer = setTimeout(() => {
+    modelRefreshTimer = null;
+    modelRefreshTimerKey = '';
+    runScheduledModelRefresh(cfg).catch(() => {});
+  }, delay);
+  if (modelRefreshTimer && typeof modelRefreshTimer.unref === 'function') modelRefreshTimer.unref();
+  return { delay, due };
+}
+
+async function runScheduledModelRefresh(scheduledCfg) {
+  const current = readConfig();
+  if (modelCache.keyFor(current) !== modelCache.keyFor(scheduledCfg)) {
+    scheduleModelRefresh(current);
+    return;
+  }
+  if (current.mode === 'http' && !httpModelToken(null)) return;
+  await refreshModels(current, current.mode === 'http' ? httpModelToken(null) : '', { background: true });
+  scheduleModelRefresh(readConfig());
+}
+
+async function refreshModels(cfg, token, options) {
   const cacheKey = modelCache.keyFor(cfg);
   if (modelsInFlight.has(cacheKey)) return modelsInFlight.get(cacheKey);
   const task = (async () => {
@@ -442,7 +488,10 @@ async function refreshModels(cfg, token) {
     const existing = modelCache.getEntry(cfg);
     modelCache.recordFailure(cfg, 'no-models-discovered');
     return existing && existing.models.length ? existing.models : [];
-  })().finally(() => { modelsInFlight.delete(cacheKey); });
+  })().finally(() => {
+    modelsInFlight.delete(cacheKey);
+    if (!options || options.background !== false) scheduleModelRefresh(readConfig());
+  });
   modelsInFlight.set(cacheKey, task);
   return task;
 }
@@ -475,6 +524,7 @@ async function setConfig(input) {
     if (ver.err) return { ok: false, error: 'hermes-path-not-runnable' };
   }
   writeConfig(next);
+  scheduleModelRefresh(next);
   return { ok: true, config: next };
 }
 
@@ -1301,7 +1351,9 @@ function cleanup() {
   closeBridge();
 }
 
-process.on('exit', removeRuntimeFile);
+scheduleModelRefresh(readConfig());
+
+process.on('exit', () => { clearModelRefreshTimer(); removeRuntimeFile(); });
 process.on('SIGTERM', () => { cleanup(); process.exit(0); });
 process.on('SIGINT', () => { cleanup(); process.exit(0); });
 
@@ -1313,19 +1365,32 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const fail = (code, message) => reply({ jsonrpc: '2.0', id, error: { code, message } });
   if (req.method === 'status') {
     const cfg = readConfig();
+    scheduleModelRefresh(cfg);
     checkStatus(cfg, req).then((result) => reply({
       jsonrpc: '2.0', id,
-      result: Object.assign({}, result, { modelCache: modelCache.statusFor(cfg) }),
+      result: Object.assign({}, result, {
+        modelCache: Object.assign(modelCache.statusFor(cfg), {
+          refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+        }),
+      }),
     }), (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
     return;
   }
   if (req.method === 'models') {
-    listModels(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    const cfg = readConfig();
+    listModels(cfg, req).then((result) => {
+      scheduleModelRefresh(readConfig());
+      reply({ jsonrpc: '2.0', id, result });
+    }, (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
     return;
   }
   if (req.method === 'modelCacheStatus') {
-    reply({ jsonrpc: '2.0', id, result: modelCacheStatus(params) });
+    const status = modelCacheStatus(params);
+    if (status.ok) {
+      const cfg = readConfig();
+      status.refreshing = modelsInFlight.has(modelCache.keyFor(cfg));
+    }
+    reply({ jsonrpc: '2.0', id, result: status });
     return;
   }
   if (req.method === 'listCindyProviders') {
@@ -1365,8 +1430,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (req.method === 'http/configure') {
-    configureBridge(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    configureBridge(params, req).then((result) => {
+      scheduleModelRefresh(readConfig());
+      reply({ jsonrpc: '2.0', id, result });
+    }, (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
     return;
   }
   if (req.method === 'syncProvider') {
