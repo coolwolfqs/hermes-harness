@@ -1363,6 +1363,26 @@ function modelCacheStatus(params) {
   return Object.assign({ ok: true }, modelCache.statusFor(resolved.cfg));
 }
 
+async function refreshModelCatalogNow(params, request) {
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+  const cfg = resolved.cfg;
+  if (cfg.mode === 'http' && insecureHttpBlocked(cfg)) return { ok: false, error: 'insecure-http-unconfirmed', status: modelCache.statusFor(cfg) };
+  if (cfg.mode === 'ssh' && !cfg.sshHost) return { ok: false, error: 'invalid-sshHost', status: modelCache.statusFor(cfg) };
+  const token = cfg.mode === 'http' ? httpModelToken(request) : '';
+  if (cfg.mode === 'http' && !token) return { ok: false, error: 'missing-token', status: modelCache.statusFor(cfg) };
+  const models = await refreshModels(cfg, token, { background: false });
+  const entry = modelCache.getEntry(cfg);
+  const status = Object.assign(modelCache.statusFor(cfg), {
+    refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+  });
+  if (entry && entry.lastError) {
+    return { ok: false, error: entry.lastError, models: entry.models || models || [], status };
+  }
+  if (!models || !models.length) return { ok: false, error: 'no-models-discovered', models: [], status };
+  return { ok: true, models, status };
+}
+
 
 async function runDiagnostics(params, request) {
   const generatedAt = new Date().toISOString();
@@ -1533,6 +1553,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       status.refreshing = modelsInFlight.has(modelCache.keyFor(cfg));
     }
     reply({ jsonrpc: '2.0', id, result: status });
+    return;
+  }
+  if (req.method === 'refreshModelCatalog') {
+    refreshModelCatalogNow(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
     return;
   }
   if (req.method === 'listCindyProviders') {

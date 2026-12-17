@@ -372,6 +372,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
           if (req.method === 'models') return { ok: true, result: [{ id: 'custom:demo:kimi-k3', name: 'kimi-k3' }] };
           if (req.method === 'modelCacheStatus') return { ok: true, result: { ok: true, source: 'local', kind: 'acp', hasCache: true, modelCount: 1, updatedAt: Date.now(), fresh: true, stale: false } };
+          if (req.method === 'refreshModelCatalog') return { ok: true, result: { ok: true, models: [{ id: 'custom:demo:kimi-k3', name: 'kimi-k3' }], status: { ok: true, source: 'local', kind: 'acp', hasCache: true, modelCount: 1, fresh: true, stale: false } } };
           if (req.method === 'getConfig') return { ok: true, result: { mode: 'local', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', cindyProviderId: 'newapi' } };
           if (req.method === 'setConfig') return { ok: true, result: { ok: true, config: Object.assign({}, req.params) } };
           if (req.method === 'syncProvider') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, baseUrl: req.params.baseUrl } };
@@ -449,6 +450,12 @@ test('logic page relays settings requests and publishes harness state', async ()
   assert.equal(cacheRes.ok, true);
   assert.equal(cacheRes.result.source, 'local');
   assert.ok(calls.some((c) => c.method === 'modelCacheStatus' && c.params && c.params.config && c.params.config.profile === 'work'));
+
+  await channel.onmessage({ data: { type: 'refresh-model-catalog', reqId: 'refresh-models-1', config: { mode: 'local', profile: 'work' } } });
+  const refreshModelsRes = posted.find((m) => m.reqId === 'refresh-models-1');
+  assert.equal(refreshModelsRes.ok, true);
+  assert.equal(refreshModelsRes.result.models[0].name, 'kimi-k3');
+  assert.ok(calls.some((c) => c.method === 'refreshModelCatalog' && c.params && c.params.config && c.params.config.profile === 'work'));
 
   await channel.onmessage({ data: { type: 'sync-now', reqId: 'sync-now-1' } });
   const syncNowRes = posted.find((m) => m.reqId === 'sync-now-1');
@@ -1828,6 +1835,78 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     assert.ok(recovered && recovered.models[0].id === 'custom:newapi:new-model', 'recovered model cache was not written');
     assert.equal(recovered.lastError, null);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker refreshModelCatalog bypasses cache freshness and keeps old cache on failure', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-models');
+  const log = path.join(dir, 'models.log');
+  const state = path.join(dir, 'state.txt');
+  const settings = path.join(dir, 'settings.json');
+  const cacheFile = path.join(dir, 'model-cache.json');
+  const modelCache = require('../node/model-cache.cjs');
+  fs.writeFileSync(state, 'manual-new');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+const model = fs.readFileSync(${JSON.stringify(state)}, 'utf8').trim();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    if (model === 'FAIL') {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'manual refresh failed' } }));
+    } else {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+        sessionId: 'manual-s1',
+        models: { availableModels: [{ modelId: 'custom:newapi:' + model, name: model }] },
+      } }));
+    }
+  }
+});
+`;
+  writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'manual', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const cfg = config.readConfig({ settingsFile: settings });
+  modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:manual-old', name: 'manual-old' }], { modelCacheFile: cacheFile, now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_DATA_DIR: dir });
+  try {
+    const argCount = () => fs.existsSync(log)
+      ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('ARGV ')).length : 0;
+    const first = await worker.call('models');
+    assert.deepEqual(first.result, [{ id: 'custom:newapi:manual-old', name: 'manual-old' }]);
+    assert.equal(argCount(), 0, 'fresh cache should not trigger discovery');
+
+    const refreshed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: bin } });
+    assert.equal(refreshed.result.ok, true);
+    assert.deepEqual(refreshed.result.models, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }]);
+    assert.equal(refreshed.result.status.modelCount, 1);
+    assert.equal(refreshed.result.status.fresh, true);
+    assert.equal(argCount(), 1);
+
+    fs.writeFileSync(state, 'FAIL');
+    // Make the cache fresh again so a failed forced refresh is the only reason for the error.
+    modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }], { modelCacheFile: cacheFile, now: Date.now() });
+    const failed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: bin } });
+    assert.equal(failed.result.ok, false);
+    assert.equal(failed.result.error, 'no-models-discovered');
+    assert.deepEqual(failed.result.models, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }]);
+    assert.equal(failed.result.status.modelCount, 1);
+    assert.equal(failed.result.status.fresh, false);
+    assert.ok(failed.result.status.lastError);
+    const onDisk = modelCache.getEntry(cfg, { modelCacheFile: cacheFile });
+    assert.deepEqual(onDisk.models, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }]);
+
+    const bad = await worker.call('refreshModelCatalog', { config: { profile: 'bad name' } });
+    assert.equal(bad.result.ok, false);
+    assert.equal(bad.result.error, 'invalid-profile');
   } finally {
     worker.stop();
   }

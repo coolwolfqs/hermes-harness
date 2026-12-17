@@ -161,6 +161,15 @@ function buildSettingsHarness() {
         ] } };
       case 'model-cache-status':
         return { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: modelCache };
+      case 'refresh-model-catalog':
+        return { type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: true, result: {
+          ok: true,
+          models: [
+            { id: 'custom:newapi:m1', name: 'm1', description: 'Provider: newapi', efforts: ['low', 'high'] },
+            { id: 'custom:newapi:m2', name: 'm2' },
+          ],
+          status: Object.assign({}, modelCache, { modelCount: 2, fresh: true, refreshing: false }),
+        } };
       case 'sync-now':
         return { type: 'sync-now-result', reqId: msg.reqId, ok: true, sync: {
           ok: true, changed: true, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1',
@@ -372,6 +381,17 @@ test('settings page initializes and performs provider, preview, probe and diagno
   assert.equal(h.downloads[0].href, 'blob:hermes-test-1');
   assert.match(h.blobs[0].parts.join(''), /Hermes Harness diagnostics/);
   assert.equal(h.elements['message'].getAttribute('data-tone'), 'success');
+
+  // Manual model catalog refresh bypasses TTL and renders the model list.
+  await h.elements['refresh-models-btn'].click();
+  const refreshReq = requests.find((r) => r.type === 'refresh-model-catalog');
+  assert.ok(refreshReq);
+  assert.equal(refreshReq.config.profile, 'cindy');
+  assert.match(h.elements['message'].textContent, /模型列表已刷新/);
+  assert.equal(h.elements['model-list'].hidden, false);
+  assert.match(h.elements['model-list'].textContent, /m1/);
+  assert.match(h.elements['model-list'].textContent, /low, high/);
+  assert.equal(h.elements['model-list'].textContent.includes('m2'), true);
 
   // Sync now runs an immediate sync and refreshes history/backups.
   await h.elements['sync-now-btn'].click();

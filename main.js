@@ -303,6 +303,13 @@ if (channel) {
           : { type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'refresh-model-catalog') {
+        const r = await cindy.node.request({ method: 'refreshModelCatalog', params: { config: msg.config || {} }, timeoutMs: 35000 });
+        channel.postMessage(r.ok
+          ? { type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'sync-now') {
         const sync = await syncProviderFromCindy(true);
         await syncBridge(true);
@@ -376,6 +383,8 @@ if (channel) {
         channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'model-cache-status') {
         channel.postMessage({ type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'refresh-model-catalog') {
+        channel.postMessage({ type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'sync-now') {
         channel.postMessage({ type: 'sync-now-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'sync-history') {

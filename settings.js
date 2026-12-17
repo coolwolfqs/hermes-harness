@@ -163,6 +163,10 @@
       restoreFailed: '恢复备份失败。',
       historyNoChange: '无变更',
       historyChanged: '已变更',
+      refreshModels: '刷新模型列表',
+      refreshingModels: '刷新模型中…',
+      refreshModelsDone: '模型列表已刷新。',
+      refreshModelsFailed: '刷新模型列表失败。',
       diagnosticsSuggestionsTitle: '修复建议',
       diagnosticsHistoryTitle: '体检历史',
       diagnosticsHistoryHelp: '最近 10 次体检记录（已脱敏），可展开查看摘要并清空。',
@@ -360,6 +364,10 @@
       restoreFailed: 'Could not restore backup.',
       historyNoChange: 'unchanged',
       historyChanged: 'changed',
+      refreshModels: 'Refresh models',
+      refreshingModels: 'Refreshing models…',
+      refreshModelsDone: 'Model list refreshed.',
+      refreshModelsFailed: 'Could not refresh models.',
       diagnosticsSuggestionsTitle: 'Suggested fixes',
       diagnosticsHistoryTitle: 'Diagnostics history',
       diagnosticsHistoryHelp: 'Last 10 redacted diagnostics runs; review summaries and clear the history here.',
@@ -557,6 +565,10 @@
       restoreFailed: 'バックアップを復元できませんでした。',
       historyNoChange: '変更なし',
       historyChanged: '変更あり',
+      refreshModels: 'モデル一覧を更新',
+      refreshingModels: 'モデル一覧を更新中…',
+      refreshModelsDone: 'モデル一覧を更新しました。',
+      refreshModelsFailed: 'モデル一覧を更新できませんでした。',
       diagnosticsSuggestionsTitle: '修復のヒント',
       diagnosticsHistoryTitle: '診断履歴',
       diagnosticsHistoryHelp: '直近 10 回のマスク済み診断記録です。概要を確認し、ここから履歴を消去できます。',
@@ -754,6 +766,10 @@
       restoreFailed: '백업을 복원하지 못했습니다.',
       historyNoChange: '변경 없음',
       historyChanged: '변경됨',
+      refreshModels: '모델 목록 새로고침',
+      refreshingModels: '모델 목록 새로고침 중…',
+      refreshModelsDone: '모델 목록을 새로고침했습니다.',
+      refreshModelsFailed: '모델 목록을 새로고침하지 못했습니다.',
       diagnosticsSuggestionsTitle: '수정 제안',
       diagnosticsHistoryTitle: '진단 기록',
       diagnosticsHistoryHelp: '최근 10회의 마스킹된 진단 기록입니다. 요약을 확인하고 여기서 기록을 지울 수 있습니다.',
@@ -876,6 +892,7 @@
     $('refresh').textContent = t.refresh;
     $('models-title').textContent = t.modelSettingsTitle;
     $('models-help').textContent = t.modelSettingsHelp;
+    $('refresh-models-btn').textContent = t.refreshModels;
     $('open-models').textContent = t.openModels;
     $('foot').textContent = t.foot;
     $('status-badge').textContent = '—';
@@ -1154,6 +1171,23 @@
     if (cache.fresh) el.setAttribute('data-tone', 'success');
     else if (cache.lastError) el.setAttribute('data-tone', 'warning');
     else el.removeAttribute('data-tone');
+  }
+
+  function renderModelList(models) {
+    var el = $('model-list');
+    if (!el) return;
+    var list = Array.isArray(models) ? models : [];
+    if (!list.length) { el.hidden = true; el.textContent = ''; return; }
+    var lines = [];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i] || {};
+      var line = m.name || m.id || '';
+      if (m.description) line += ' · ' + m.description;
+      if (Array.isArray(m.efforts) && m.efforts.length) line += ' [' + m.efforts.join(', ') + ']';
+      if (line) lines.push(line);
+    }
+    el.hidden = false;
+    el.textContent = lines.join('\n');
   }
 
   async function loadModelCacheStatus() {
@@ -1470,6 +1504,29 @@
     } finally {
       btn.disabled = false;
       btn.textContent = t.syncNow;
+    }
+  });
+
+  $('refresh-models-btn').addEventListener('click', async function () {
+    var btn = $('refresh-models-btn');
+    btn.disabled = true;
+    btn.textContent = t.refreshingModels;
+    try {
+      var res = await request('refresh-model-catalog', { config: collectForm() }, 35000);
+      if (res.ok && res.result) {
+        renderModelCache(res.result.status || { ok: false, error: res.result.error || 'unavailable' });
+        if (res.result.models) renderModelList(res.result.models);
+        if (res.result.ok) setMessage(t.refreshModelsDone, 'success');
+        else setMessage(t.refreshModelsFailed + (res.result.error ? ': ' + errorText(res.result.error) : ''), 'error');
+      } else {
+        setMessage(t.refreshModelsFailed + (res.error ? ': ' + errorText(res.error) : ''), 'error');
+      }
+      loadSyncHistory();
+    } catch (e) {
+      setMessage(t.refreshModelsFailed, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.refreshModels;
     }
   });
 
