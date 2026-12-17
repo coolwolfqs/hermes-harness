@@ -112,6 +112,37 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   }
   assert.match(harness.locales['ja'].description, /Hermes/);
   assert.match(harness.locales['ko'].description, /Hermes/);
+
+  assert.ok(ghost.locales && typeof ghost.locales === 'object', 'ghost.json locales mapping missing');
+  assert.equal(ghost.locales.en, 'locales/en.json');
+  for (const lang of ['en', 'zh-CN', 'ja', 'ko']) {
+    const rel = ghost.locales[lang];
+    assert.ok(rel, 'missing ghost locale mapping ' + lang);
+    const file = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(file), 'missing locale file ' + rel);
+    assert.ok(fs.statSync(file).size <= 64 * 1024, 'locale file too large ' + rel);
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(typeof data.name, 'string');
+    assert.ok(data.name.trim(), 'empty locale name for ' + lang);
+    assert.equal(typeof data.description, 'string');
+    assert.ok(data.description.trim() && data.description.length <= 300, 'invalid locale description for ' + lang);
+    assert.equal(typeof data.whenToUse, 'string');
+    assert.ok(data.whenToUse.trim() && data.whenToUse.length <= 300, 'invalid locale whenToUse for ' + lang);
+    assert.equal(typeof data.tools.hermes_status.description, 'string');
+    assert.ok(data.tools.hermes_status.description.trim(), 'missing tool description for ' + lang);
+    assert.deepEqual(Object.keys(data.tools), ['hermes_status'], 'locale tool keys mismatch for ' + lang);
+    assert.equal(typeof data.node.secretBindings.hermes_api_token.label, 'string');
+    assert.ok(data.node.secretBindings.hermes_api_token.label.trim(), 'missing secret label for ' + lang);
+    assert.ok(data.node.secretBindings.hermes_api_token.hint.trim(), 'missing secret hint for ' + lang);
+    assert.deepEqual(Object.keys(data.node.secretBindings), ['hermes_api_token'], 'locale secret keys mismatch for ' + lang);
+    assert.equal(data.releaseNotes, undefined, 'releaseNotes must not be in locale files');
+  }
+  const zhLocale = JSON.parse(fs.readFileSync(path.join(ROOT, ghost.locales['zh-CN']), 'utf8'));
+  assert.match(zhLocale.description, /Hermes/);
+  const jaLocale = JSON.parse(fs.readFileSync(path.join(ROOT, ghost.locales.ja), 'utf8'));
+  assert.match(jaLocale.whenToUse, /Hermes/);
+  const koLocale = JSON.parse(fs.readFileSync(path.join(ROOT, ghost.locales.ko), 'utf8'));
+  assert.match(koLocale.tools.hermes_status.description, /Hermes/);
 });
 
 test('version matrix smoke: single source version check passes', () => {

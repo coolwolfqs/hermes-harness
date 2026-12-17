@@ -1,0 +1,18 @@
+{
+  "name": "Hermes Harness",
+  "description": "把 Hermes Agent 作为 Cindy 的执行引擎（ACP）：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用。",
+  "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用。",
+  "tools": {
+    "hermes_status": {
+      "description": "检查 Hermes 引擎：按当前设置检查本机 profile、SSH 节点或 HTTP API 的 Hermes 版本、连接与 ACP 依赖，同时向 Cindy 重新上报引擎状态、权限模式与模型列表。"
+    }
+  },
+  "node": {
+    "secretBindings": {
+      "hermes_api_token": {
+        "label": "Hermes API Token",
+        "hint": "Hermes API Server 的 API_SERVER_KEY，用于 HTTP API 模式。"
+      }
+    }
+  }
+}

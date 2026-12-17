@@ -70,6 +70,12 @@
   "launch": "resident",
   "settingsHtml": "settings.html",
   "releaseNotes": "1.9.0：新增 SSH 同账号远程工作区，自动创建临时隔离 profile，并在临时配置写入 gateway.standalone: true 使临时 named profile 启动独立短生命周期 gateway，避免远端单 profile gateway 的 multiplex 限制（不修改 Hermes 源码、默认 profile、systemd gateway）。新增 Cindy 供应商列表 RPC 与设置页下拉选择器：支持只读读取 custom_providers 的供应商 id、名称、baseUrl、runtimeKeys 与聊天模型数；新增自动匹配逻辑（优先 Hermes profile 的 model.provider，其次已配置供应商，再回退 newapi/首个有效供应商），并在供应商不在 Cindy 列表或列表读取失败时显示提示并保留当前配置值；同步预览、同步、诊断中心与页面均支持自动匹配结果。",
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json",
+    "ja": "locales/ja.json",
+    "ko": "locales/ko.json"
+  },
   "readme": {
     "en": "README.md",
     "zh-CN": "README.zh-CN.md",

@@ -1,0 +1,18 @@
+{
+  "name": "Hermes Harness",
+  "description": "Run Hermes Agent as Cindy's execution engine (ACP): local, SSH node, HTTP API (baseUrl + Token), and same-account remote calls.",
+  "whenToUse": "Use when checking whether the Hermes execution engine is available, diagnosing Hermes engine startup failures, or configuring Hermes local profiles, SSH nodes, and HTTP API addresses.",
+  "tools": {
+    "hermes_status": {
+      "description": "Check the Hermes engine: inspect the Hermes version, connection, and ACP dependencies for the selected local profile, SSH node, or HTTP API, and re-publish engine status, permission modes, and the model list to Cindy."
+    }
+  },
+  "node": {
+    "secretBindings": {
+      "hermes_api_token": {
+        "label": "Hermes API Token",
+        "hint": "API_SERVER_KEY for the Hermes API Server, used in HTTP API mode."
+      }
+    }
+  }
+}

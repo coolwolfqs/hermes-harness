@@ -1,0 +1,18 @@
+{
+  "name": "Hermes Harness",
+  "description": "Hermes Agent を Cindy の実行エンジン（ACP）として利用します。ローカル、SSH ノード、HTTP API（baseUrl + Token）、および同一アカウントのリモート呼び出しに対応します。",
+  "whenToUse": "Hermes 実行エンジンが利用可能か確認する場合、Hermes エンジンの起動失敗を診断する場合、またはローカル profile、SSH ノード、HTTP API のアドレスを設定する場合に使用します。",
+  "tools": {
+    "hermes_status": {
+      "description": "Hermes エンジンを確認します。現在の設定に応じてローカル profile、SSH ノード、または HTTP API の Hermes バージョン、接続、ACP 依存関係を確認し、エンジン状態、権限モード、モデル一覧を Cindy に再報告します。"
+    }
+  },
+  "node": {
+    "secretBindings": {
+      "hermes_api_token": {
+        "label": "Hermes API Token",
+        "hint": "HTTP API モードで使用する Hermes API Server の API_SERVER_KEY です。"
+      }
+    }
+  }
+}
