@@ -4,7 +4,7 @@
 // HTTP mode speaks ACP to this process and forwards model turns to a remote Hermes
 // HTTP API server through the plugin worker's loopback bridge (baseUrl + token).
 // Remote workspace is supported for local and SSH execution; guest workspace is refused.
-const { spawn } = require('node:child_process');
+const { spawnProcess } = require('./node/process.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -107,7 +107,7 @@ async function startStdioBridge(cfg, remoteWorkspaceMode) {
       const remoteBin = ssh.remoteHermesRef(cfg);
       const launch = 'cd ' + ssh.shellQuote(prepared.cwd) + ' && HERMES_HOME=' + ssh.shellQuote(prepared.scratch) + ' exec ' + remoteBin + ' acp';
       const sshArgs = ssh.buildSshArgs(cfg, launch, { connectTimeout: 8, alive: true });
-      agent = spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+      agent = spawnProcess('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
     } else {
       try {
         workspace = prepareRemoteWorkspace({ profile: cfg.profile, homeDir: os.homedir() });
@@ -124,16 +124,16 @@ async function startStdioBridge(cfg, remoteWorkspaceMode) {
       const env = Object.assign({}, process.env, { HERMES_HOME: workspace.home });
       delete env.HERMES_PROFILE;
       delete env.HERMES_PROFILE_NAME;
-      agent = spawn(found.path, ['acp'], { stdio: ['pipe', 'pipe', 'pipe'], cwd: workspace.cwd, env });
+      agent = spawnProcess(found.path, ['acp'], { stdio: ['pipe', 'pipe', 'pipe'], cwd: workspace.cwd, env });
     }
   } else if (mode === 'ssh') {
     const remoteArgs = ssh.remoteProfileArgs(cfg).concat(['acp']);
     const sshArgs = ssh.buildSshArgs(cfg, ssh.remoteHermesCommand(cfg, remoteArgs), { connectTimeout: 8, alive: true });
-    agent = spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+    agent = spawnProcess('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
   } else {
     const found = findHermes(cfg);
     if (!found.path) { console.error('hermes-harness: ' + found.error); process.exit(1); }
-    agent = spawn(found.path, localProfileArgs(cfg.profile).concat(['acp']), { stdio: ['pipe', 'pipe', 'pipe'] });
+    agent = spawnProcess(found.path, localProfileArgs(cfg.profile).concat(['acp']), { stdio: ['pipe', 'pipe', 'pipe'] });
   }
 
   const stderrTail = attachStderr(agent);

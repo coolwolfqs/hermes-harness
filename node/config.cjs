@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
+const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const DEFAULTS = Object.freeze({
   mode: 'local',
@@ -53,10 +54,12 @@ function normalizeBaseUrl(value) {
   return u.origin + pathname;
 }
 
-function isExecutable(file) {
+function isExecutable(file, options) {
   try {
     const st = fs.statSync(file);
     if (!st.isFile()) return false;
+    const platform = options && options.platform ? options.platform : process.platform;
+    if (platform === 'win32') return true;
     fs.accessSync(file, fs.constants.X_OK);
     return true;
   } catch {
@@ -237,13 +240,9 @@ function validateConfig(input) {
 
 function writeConfig(config, options) {
   const file = settingsFilePath(options);
-  const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const out = {};
   for (const key of Object.keys(DEFAULTS)) out[key] = config[key] !== undefined ? config[key] : DEFAULTS[key];
-  const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomicSync(file, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 });
   return out;
 }
 
@@ -251,12 +250,12 @@ function writeConfig(config, options) {
 function findHermes(config, options) {
   const chosen = config.hermesPath;
   if (chosen) {
-    return isExecutable(chosen)
+    return isExecutable(chosen, options)
       ? { path: chosen, source: 'chosen', error: null }
       : { path: null, source: 'chosen', error: 'The configured hermes path is not executable: ' + chosen };
   }
   for (const candidate of paths.hermesExecutableCandidates(options)) {
-    if (isExecutable(candidate)) return { path: candidate, source: 'auto', error: null };
+    if (isExecutable(candidate, options)) return { path: candidate, source: 'auto', error: null };
   }
   return { path: null, source: 'auto', error: 'hermes not found in PATH or known install locations' };
 }

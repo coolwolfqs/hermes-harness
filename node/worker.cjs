@@ -6,7 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
-const { execFile, spawn } = require('node:child_process');
+const { runProcess, spawnProcess } = require('./process.cjs');
 const {
   readConfig, validateConfig, writeConfig, findHermes, isExecutable, runtimeFilePath, normalizeBaseUrl,
 } = require('./config.cjs');
@@ -20,15 +20,12 @@ const modelCache = require('./model-cache.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
 const { errorResult, safeErrorMessage } = require('./error-codes.cjs');
+const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 
 function run(cmd, args, timeout) {
-  return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeout || 15000, maxBuffer: 128 * 1024 }, (err, stdout, stderr) => {
-      resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
-    });
-  });
+  return runProcess(cmd, args, timeout || 15000);
 }
 
 function short(text, max) {
@@ -90,10 +87,7 @@ function removeRuntimeFile() {
 
 function writeRuntimeFile() {
   const file = runtimeFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ port: bridge.port, token: bridge.localToken }) + '\n', { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomicSync(file, JSON.stringify({ port: bridge.port, token: bridge.localToken }) + '\n', { mode: 0o600 });
 }
 
 function closeBridge() {
@@ -402,11 +396,11 @@ async function discoverAcpModels(cfg) {
       if (cfg.mode === 'ssh') {
         if (!cfg.sshHost) { resolve([]); return; }
         const args = ssh.buildSshArgs(cfg, ssh.remoteHermesCommand(cfg, ssh.remoteProfileArgs(cfg).concat(['acp'])), { connectTimeout: 6, alive: true });
-        child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        child = spawnProcess('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
       } else {
         const found = findHermes(cfg);
         if (!found.path) { resolve([]); return; }
-        child = spawn(found.path, localProfileArgs(cfg.profile).concat(['acp']), { stdio: ['pipe', 'pipe', 'pipe'] });
+        child = spawnProcess(found.path, localProfileArgs(cfg.profile).concat(['acp']), { stdio: ['pipe', 'pipe', 'pipe'] });
       }
     } catch {
       resolve([]);

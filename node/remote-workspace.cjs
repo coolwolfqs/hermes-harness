@@ -83,7 +83,15 @@ function prepareRemoteWorkspace(options) {
     for (const name of ['.env', 'auth.json', 'credentials', 'models_dev_cache.json', 'models_dev_cache.etag', 'provider_models_cache.json']) {
       const src = path.join(source, name);
       if (!fs.existsSync(src)) continue;
-      try { fs.symlinkSync(src, path.join(scratch, name)); } catch { /* best effort */ }
+      const dest = path.join(scratch, name);
+      try {
+        fs.symlinkSync(src, dest, 'file');
+      } catch {
+        // Windows may reject file symlinks without Developer Mode/privileges.
+        // Copy the profile-owned credential file into the temporary profile
+        // (never parsed by the plugin) and clean it up with the scratch dir.
+        try { fs.copyFileSync(src, dest); fs.chmodSync(dest, 0o600); } catch { /* best effort */ }
+      }
     }
     // Reuse the source profile's completed home-maintenance record for this
     // throwaway profile so Hermes does not run/retry network maintenance on

@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const paths = require('./paths.cjs');
+const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const MAX_BACKUPS = 10;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -59,14 +60,9 @@ function createBackup(profile, text, options) {
   if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) return { ok: false, error: 'config-too-large' };
   const name = backupName(options && options.now instanceof Date ? options.now : new Date());
   const file = path.join(dir, name);
-  const tmp = file + '.' + process.pid + '.tmp';
   try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
-    try { fs.chmodSync(tmp, 0o600); } catch { /* best effort */ }
-    fs.renameSync(tmp, file);
+    writeFileAtomicSync(file, text, { mode: 0o600 });
   } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
     return { ok: false, error: 'backup-failed', message: String((e && e.message) || e).slice(0, 200) };
   }
   prune(profile, options);

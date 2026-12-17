@@ -18,6 +18,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const paths = require('./paths.cjs');
 const { redactSensitiveText } = require('./diagnostics-report.cjs');
+const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const CACHE_VERSION = 1;
 const MAX_RECORDS = 32;
@@ -144,19 +145,14 @@ function readCache(options) {
 
 function writeCache(cache, options) {
   const file = cacheFile(options);
-  const tmp = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const records = Object.entries((cache && cache.records) || {})
       .sort((a, b) => (Number(b[1].lastAttemptAt) || 0) - (Number(a[1].lastAttemptAt) || 0))
       .slice(0, MAX_RECORDS);
     const payload = { version: CACHE_VERSION, records: Object.fromEntries(records) };
-    fs.writeFileSync(tmp, JSON.stringify(payload) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, file);
-    try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+    writeFileAtomicSync(file, JSON.stringify(payload) + '\n', { mode: 0o600 });
     return true;
   } catch {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
     return false;
   }
 }

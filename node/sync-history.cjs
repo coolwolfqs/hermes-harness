@@ -10,6 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const paths = require('./paths.cjs');
 const { redactSensitiveText } = require('./diagnostics-report.cjs');
+const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const HISTORY_VERSION = 1;
 const MAX_ENTRIES = 20;
@@ -74,16 +75,11 @@ function readHistory(options) {
 
 function writeHistory(history, options) {
   const file = historyFile(options);
-  const tmp = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const entries = (history && Array.isArray(history.entries) ? history.entries : []).slice(0, MAX_ENTRIES);
-    fs.writeFileSync(tmp, JSON.stringify({ version: HISTORY_VERSION, entries }) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, file);
-    try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+    writeFileAtomicSync(file, JSON.stringify({ version: HISTORY_VERSION, entries }) + '\n', { mode: 0o600 });
     return true;
   } catch {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
     return false;
   }
 }
