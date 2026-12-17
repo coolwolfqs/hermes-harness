@@ -383,6 +383,8 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'clearSyncHistory') return { ok: true, result: { ok: true, entries: [] } };
           if (req.method === 'listBackups') return { ok: true, result: { ok: true, profile: req.params.profile || 'cindy', backups: [{ name: '20261217-150000-000-abcdef.yaml', size: 120, createdAt: 1797488000000 }] } };
           if (req.method === 'restoreBackup') return { ok: true, result: { ok: true, restored: req.params.name, profile: req.params.profile || 'cindy', safetyBackup: '20261217-150001-000-abcdef.yaml' } };
+          if (req.method === 'diagnosticsHistory') return { ok: true, result: { ok: true, entries: [{ at: 1797488000000, ok: false, mode: 'local', error: 'invalid-profile' }] } };
+          if (req.method === 'clearDiagnosticsHistory') return { ok: true, result: { ok: true, entries: [] } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
           if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.9.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
@@ -487,6 +489,16 @@ test('logic page relays settings requests and publishes harness state', async ()
   assert.equal(providersRes.result.providers.length, 2);
   assert.equal(providersRes.result.providers[0].id, 'newapi');
   assert.ok(calls.some((c) => c.method === 'listCindyProviders' && c.params && c.params.profile === 'work'));
+
+  await channel.onmessage({ data: { type: 'diagnostics-history', reqId: 'diag-history-1' } });
+  const diagHistoryRes = posted.find((m) => m.reqId === 'diag-history-1');
+  assert.equal(diagHistoryRes.ok, true);
+  assert.equal(diagHistoryRes.result.entries.length, 1);
+
+  await channel.onmessage({ data: { type: 'clear-diagnostics-history', reqId: 'diag-history-clear-1' } });
+  const diagClearRes = posted.find((m) => m.reqId === 'diag-history-clear-1');
+  assert.equal(diagClearRes.ok, true);
+  assert.deepEqual(diagClearRes.result.entries, []);
 
   await channel.onmessage({ data: { type: 'env-probe', reqId: 'probe-1', config: { mode: 'local' } } });
   const probeRes = posted.find((m) => m.reqId === 'probe-1');
@@ -1893,6 +1905,7 @@ test('settings translations stay in sync for all supported locales', () => {
     assert.ok(dict, 'missing locale ' + lang);
     assert.deepEqual(Object.keys(dict).sort(), baseKeys, 'top-level keys differ for ' + lang);
     assert.deepEqual(Object.keys(dict.errors).sort(), Object.keys(table.en.errors).sort(), 'error keys differ for ' + lang);
+    assert.deepEqual(Object.keys(dict.suggestions).sort(), Object.keys(table.en.suggestions).sort(), 'suggestion keys differ for ' + lang);
     assert.equal(typeof dict.models, 'function');
   }
 });
@@ -2260,11 +2273,33 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.match(diag.result.report, /- \[OK\] profileConfig:/);
     assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
     assert.ok(!diag.result.report.includes('identity'));
+    assert.deepEqual(diag.result.suggestions, []);
 
     const invalid = await worker.call('runDiagnostics', { config: { profile: 'bad name' } });
     assert.equal(invalid.result.ok, false);
     assert.equal(invalid.result.error, 'invalid-profile');
     assert.match(invalid.result.report, /overall: failed/);
+    assert.match(invalid.result.report, /suggestions:\n- \[error\] fix-config:/);
+    assert.deepEqual(invalid.result.suggestions.map((s) => s.code), ['fix-config']);
+
+    const hist = await worker.call('diagnosticsHistory', {});
+    assert.equal(hist.result.ok, true);
+    assert.equal(hist.result.entries.length, 2);
+    assert.equal(hist.result.entries[0].ok, false);
+    assert.equal(hist.result.entries[0].error, 'invalid-profile');
+    assert.equal(hist.result.entries[0].suggestionCount, 1);
+    assert.match(hist.result.entries[0].report, /Hermes Harness diagnostics/);
+    assert.equal(hist.result.entries[1].ok, true);
+    assert.equal(hist.result.entries[1].mode, 'local');
+
+    const cleared = await worker.call('clearDiagnosticsHistory', {});
+    assert.equal(cleared.result.ok, true);
+    assert.deepEqual((await worker.call('diagnosticsHistory', {})).result.entries, []);
+
+    const failing = await worker.call('runDiagnostics', { config: { profile: 'missing', hermesPath: bin } });
+    assert.equal(failing.result.ok, false);
+    assert.ok(failing.result.suggestions.some((s) => s.code === 'profile-missing'), 'missing profile suggestion not returned');
+    assert.match(failing.result.report, /suggestions:/);
   } finally {
     worker.stop();
   }

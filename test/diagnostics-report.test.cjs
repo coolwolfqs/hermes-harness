@@ -70,3 +70,48 @@ test('diagnostic filenames are timestamped txt files', () => {
   const name = report.diagnosticFilename(new Date(2026, 11, 17, 5, 6, 7));
   assert.equal(name, 'hermes-harness-diagnostics-20261217-050607.txt');
 });
+
+
+test('builds actionable localized suggestion codes for failed checks and includes them in report', () => {
+  const suggestions = report.buildSuggestions({
+    ok: false, mode: 'http', checks: [
+      { id: 'baseUrl', ok: false, error: 'invalid-baseUrl' },
+      { id: 'security', ok: false, error: 'insecure-http-unconfirmed' },
+      { id: 'token', ok: false, error: 'missing-token' },
+      { id: 'capabilities', ok: false, error: 'HTTP 401 authentication failed' },
+      { id: 'health', ok: false, error: 'ECONNREFUSED' },
+      { id: 'profileConfig', ok: false, error: 'profile-config-not-found' },
+      { id: 'hermes', ok: false, error: 'hermes-not-found' },
+      { id: 'acp', ok: false, error: 'acp-check-failed' },
+      { id: 'cindyProvider', ok: false, error: 'cindy-db-not-found' },
+      { id: 'sync', ok: false, error: 'config-write-failed' },
+      { id: 'modelDiscovery', ok: false, error: 'no-models-discovered' },
+    ],
+  });
+  const codes = suggestions.map((s) => s.code);
+  for (const code of ['http-url', 'http-https', 'http-token', 'http-auth', 'http-reachability', 'profile-missing', 'hermes-missing', 'acp-check', 'cindy-provider', 'config-fix', 'model-discovery']) {
+    assert.ok(codes.includes(code), 'missing suggestion ' + code);
+  }
+  assert.equal(new Set(codes).size, codes.length, 'suggestion codes must be deduplicated');
+  assert.ok(suggestions.every((s) => s.message && s.severity));
+
+  const ssh = report.buildSuggestions({ ok: false, mode: 'ssh', checks: [
+    { id: 'home', ok: false, error: 'remote-home-unavailable' },
+    { id: 'hermes', ok: false, error: 'hermes-not-found' },
+  ] });
+  assert.deepEqual(ssh.map((s) => s.code), ['ssh-home', 'ssh-hermes-path']);
+
+  const fallback = report.buildSuggestions({ ok: false, mode: 'local', error: 'invalid-profile', checks: [] });
+  assert.deepEqual(fallback.map((s) => s.code), ['fix-config']);
+
+  const text = report.buildDiagnosticsReport(
+    { mode: 'http', profile: 'work', syncScope: 'url' },
+    {
+      ok: false, generatedAt: '2026-12-17T00:00:00.000Z', pluginVersion: '1.9.0', target: 'https://x',
+      checks: [], suggestions, remoteWorkspace: { supported: false, reason: 'http' }, error: 'failed',
+    },
+  );
+  assert.match(text, /suggestions:\n- \[error\] http-url: Enter a valid HTTPS base URL/);
+  assert.match(text, /- \[warning\] model-discovery:/);
+  assert.match(text, /remoteWorkspace: not supported \(http\)/);
+});

@@ -163,6 +163,35 @@
       restoreFailed: '恢复备份失败。',
       historyNoChange: '无变更',
       historyChanged: '已变更',
+      diagnosticsSuggestionsTitle: '修复建议',
+      diagnosticsHistoryTitle: '体检历史',
+      diagnosticsHistoryHelp: '最近 10 次体检记录（已脱敏），可展开查看摘要并清空。',
+      diagnosticsHistoryEmpty: '暂无体检历史。',
+      clearDiagnosticsHistory: '清空体检历史',
+      diagnosticsHistoryCleared: '已清空体检历史。',
+      diagnosticsHistoryClearFailed: '清空体检历史失败。',
+      diagnosticsHistoryLoadFailed: '读取体检历史失败。',
+      diagnosticsHistoryIssues: function (n) { return n + ' 项失败'; },
+      diagnosticsHistorySuggestions: function (n) { return n + ' 条建议'; },
+      suggestions: {
+        'http-url': '请填写有效的 HTTPS 地址（或经确认的明文 HTTP 地址）。',
+        'http-https': '建议改用 https://；如确认内网可用明文 HTTP，请勾选风险确认后重新保存。',
+        'http-token': '请在设置页填写并保存 Hermes API Token。',
+        'http-auth': 'Token 无效或无权限，请重新生成 API_SERVER_KEY 后保存。',
+        'http-reachability': '检查 Hermes API Server 是否运行、地址是否可达以及代理或防火墙配置。',
+        'profile-missing': '选择已存在的 Hermes profile，或先创建对应 profile 的 config.yaml。',
+        'hermes-missing': '安装 Hermes 或在设置页填写可执行的 hermes 路径。',
+        'acp-check': '运行 hermes acp --check 检查依赖，必要时重新安装 Hermes。',
+        'ssh-target': '检查 SSH 目标格式、主机可达性与登录权限。',
+        'ssh-home': '检查 SSH 登录权限与远端 $HOME 环境。',
+        'ssh-profile': '选择远端已存在的 profile。',
+        'ssh-hermes-path': '填写远端可执行的 hermes 路径（如 /opt/hermes/bin/hermes）。',
+        'cindy-provider': '打开 Cindy 模型供应商设置，确认供应商存在且配置了有效 baseUrl，再重新选择。',
+        'config-fix': '检查 Hermes profile 配置是否存在、可读写，必要时用备份恢复。',
+        'model-discovery': '确认 Hermes 供应商已配置聊天模型，并刷新模型列表或重新检测。',
+        'fix-config': '检查设置项格式后重新保存。',
+        'generic-check': '按失败检查项提示修复后重新运行体检。'
+      },
       foot: '设置保存在本机用户数据目录（macOS: ~/Library/Application Support/cindy-hermes，Linux: ~/.local/share/cindy-hermes，Windows: %APPDATA%\\cindy-hermes），可用 HERMES_HARNESS_DATA_DIR 覆盖，不包含任何密钥。',
       errors: {
         'invalid-mode': '运行模式无效。',
@@ -331,6 +360,35 @@
       restoreFailed: 'Could not restore backup.',
       historyNoChange: 'unchanged',
       historyChanged: 'changed',
+      diagnosticsSuggestionsTitle: 'Suggested fixes',
+      diagnosticsHistoryTitle: 'Diagnostics history',
+      diagnosticsHistoryHelp: 'Last 10 redacted diagnostics runs; review summaries and clear the history here.',
+      diagnosticsHistoryEmpty: 'No diagnostics history yet.',
+      clearDiagnosticsHistory: 'Clear diagnostics history',
+      diagnosticsHistoryCleared: 'Diagnostics history cleared.',
+      diagnosticsHistoryClearFailed: 'Could not clear diagnostics history.',
+      diagnosticsHistoryLoadFailed: 'Could not load diagnostics history.',
+      diagnosticsHistoryIssues: function (n) { return n + ' failed'; },
+      diagnosticsHistorySuggestions: function (n) { return n + ' suggestions'; },
+      suggestions: {
+        'http-url': 'Enter a valid HTTPS base URL (or a confirmed plaintext HTTP URL).',
+        'http-https': 'Prefer https://; if plaintext HTTP is required on your LAN, confirm the risk and save again.',
+        'http-token': 'Enter and save the Hermes API Token in the settings page.',
+        'http-auth': 'The token was rejected; generate a valid API_SERVER_KEY and save it again.',
+        'http-reachability': 'Check that the Hermes API Server is running, reachable, and not blocked by proxy or firewall.',
+        'profile-missing': 'Choose an existing Hermes profile or create its config.yaml first.',
+        'hermes-missing': 'Install Hermes or set an executable hermes path in settings.',
+        'acp-check': 'Run hermes acp --check to inspect dependencies and reinstall Hermes if needed.',
+        'ssh-target': 'Check SSH target format, host reachability and login permission.',
+        'ssh-home': 'Check SSH login permission and the remote $HOME environment.',
+        'ssh-profile': 'Choose an existing remote profile.',
+        'ssh-hermes-path': 'Set a remote executable hermes path such as /opt/hermes/bin/hermes.',
+        'cindy-provider': 'Open Cindy model provider settings, verify a provider with a valid baseUrl, and select it again.',
+        'config-fix': 'Check that the Hermes profile config is readable/writable and restore a backup if needed.',
+        'model-discovery': 'Make sure the Hermes provider has chat models configured, then refresh models or check again.',
+        'fix-config': 'Fix the profile name or settings values and save again.',
+        'generic-check': 'Resolve the failed checks and run diagnostics again.'
+      },
       foot: 'Settings are stored in the user data directory (macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes), overridable with HERMES_HARNESS_DATA_DIR, and contain no secrets.',
       errors: {
         'invalid-mode': 'Invalid run mode.',
@@ -499,6 +557,35 @@
       restoreFailed: 'バックアップを復元できませんでした。',
       historyNoChange: '変更なし',
       historyChanged: '変更あり',
+      diagnosticsSuggestionsTitle: '修復のヒント',
+      diagnosticsHistoryTitle: '診断履歴',
+      diagnosticsHistoryHelp: '直近 10 回のマスク済み診断記録です。概要を確認し、ここから履歴を消去できます。',
+      diagnosticsHistoryEmpty: '診断履歴はまだありません。',
+      clearDiagnosticsHistory: '診断履歴を消去',
+      diagnosticsHistoryCleared: '診断履歴を消去しました。',
+      diagnosticsHistoryClearFailed: '診断履歴を消去できませんでした。',
+      diagnosticsHistoryLoadFailed: '診断履歴を読み込めませんでした。',
+      diagnosticsHistoryIssues: function (n) { return n + ' 件失敗'; },
+      diagnosticsHistorySuggestions: function (n) { return n + ' 件のヒント'; },
+      suggestions: {
+        'http-url': '有効な HTTPS URL（または確認済みの平文 HTTP URL）を入力してください。',
+        'http-https': 'https:// を推奨します。LAN で平文 HTTP が必要な場合はリスク確認にチェックして再保存してください。',
+        'http-token': '設定ページで Hermes API Token を入力して保存してください。',
+        'http-auth': 'Token が無効または権限不足です。有効な API_SERVER_KEY を再生成して保存してください。',
+        'http-reachability': 'Hermes API Server が起動し到達可能で、プロキシやファイアウォールに遮られていないか確認してください。',
+        'profile-missing': '既存の Hermes profile を選択するか、先に config.yaml を作成してください。',
+        'hermes-missing': 'Hermes をインストールするか、設定ページで実行可能な hermes パスを設定してください。',
+        'acp-check': 'hermes acp --check で依存関係を確認し、必要なら Hermes を再インストールしてください。',
+        'ssh-target': 'SSH ターゲット形式、ホスト到達性、ログイン権限を確認してください。',
+        'ssh-home': 'SSH ログイン権限とリモートの $HOME 環境を確認してください。',
+        'ssh-profile': 'リモートに存在する profile を選択してください。',
+        'ssh-hermes-path': 'リモートで実行可能な hermes パス（例: /opt/hermes/bin/hermes）を設定してください。',
+        'cindy-provider': 'Cindy のモデルプロバイダー設定を開き、有効な baseUrl のプロバイダーを確認してから再選択してください。',
+        'config-fix': 'Hermes profile の設定が存在し読み書き可能か確認し、必要ならバックアップから復元してください。',
+        'model-discovery': 'Hermes プロバイダーにチャットモデルが設定されているか確認し、モデル一覧を更新するか再確認してください。',
+        'fix-config': '設定値の形式を確認して再保存してください。',
+        'generic-check': '失敗したチェック項目を修復してから診断を再実行してください。'
+      },
       foot: '設定はユーザーデータディレクトリ（macOS: ~/Library/Application Support/cindy-hermes、Linux: ~/.local/share/cindy-hermes、Windows: %APPDATA%\\cindy-hermes）に保存され、HERMES_HARNESS_DATA_DIR で上書きできます。シークレットは含まれません。',
       errors: {
         'invalid-mode': '実行モードが無効です。',
@@ -667,6 +754,35 @@
       restoreFailed: '백업을 복원하지 못했습니다.',
       historyNoChange: '변경 없음',
       historyChanged: '변경됨',
+      diagnosticsSuggestionsTitle: '수정 제안',
+      diagnosticsHistoryTitle: '진단 기록',
+      diagnosticsHistoryHelp: '최근 10회의 마스킹된 진단 기록입니다. 요약을 확인하고 여기서 기록을 지울 수 있습니다.',
+      diagnosticsHistoryEmpty: '진단 기록이 없습니다.',
+      clearDiagnosticsHistory: '진단 기록 지우기',
+      diagnosticsHistoryCleared: '진단 기록을 지웠습니다.',
+      diagnosticsHistoryClearFailed: '진단 기록을 지우지 못했습니다.',
+      diagnosticsHistoryLoadFailed: '진단 기록을 읽지 못했습니다.',
+      diagnosticsHistoryIssues: function (n) { return n + '개 실패'; },
+      diagnosticsHistorySuggestions: function (n) { return n + '개 제안'; },
+      suggestions: {
+        'http-url': '유효한 HTTPS URL(또는 확인된 평문 HTTP URL)을 입력하세요.',
+        'http-https': 'https:// 사용을 권장합니다. LAN에서 평문 HTTP가 필요하면 위험 확인을 선택한 뒤 다시 저장하세요.',
+        'http-token': '설정 페이지에서 Hermes API Token을 입력하고 저장하세요.',
+        'http-auth': 'Token이 거부되었습니다. 유효한 API_SERVER_KEY를 다시 생성해 저장하세요.',
+        'http-reachability': 'Hermes API Server가 실행 중이고 접근 가능하며 프록시나 방화벽에 막히지 않았는지 확인하세요.',
+        'profile-missing': '기존 Hermes profile을 선택하거나 먼저 해당 profile의 config.yaml을 생성하세요.',
+        'hermes-missing': 'Hermes를 설치하거나 설정 페이지에서 실행 가능한 hermes 경로를 입력하세요.',
+        'acp-check': 'hermes acp --check로 의존성을 확인하고 필요하면 Hermes를 다시 설치하세요.',
+        'ssh-target': 'SSH 대상 형식, 호스트 접근성, 로그인 권한을 확인하세요.',
+        'ssh-home': 'SSH 로그인 권한과 원격 $HOME 환경을 확인하세요.',
+        'ssh-profile': '원격에 존재하는 profile을 선택하세요.',
+        'ssh-hermes-path': '원격에서 실행 가능한 hermes 경로(예: /opt/hermes/bin/hermes)를 입력하세요.',
+        'cindy-provider': 'Cindy 모델 공급자 설정을 열어 유효한 baseUrl 공급자가 있는지 확인한 뒤 다시 선택하세요.',
+        'config-fix': 'Hermes profile 설정이 존재하고 읽기/쓰기가 가능한지 확인하고 필요하면 백업으로 복원하세요.',
+        'model-discovery': 'Hermes 공급자에 채팅 모델이 설정되어 있는지 확인하고 모델 목록을 새로고침하거나 다시 확인하세요.',
+        'fix-config': '설정 값 형식을 확인한 뒤 다시 저장하세요.',
+        'generic-check': '실패한 검사 항목을 수정한 뒤 진단을 다시 실행하세요.'
+      },
       foot: '설정은 사용자 데이터 디렉터리(macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes)에 저장되며 HERMES_HARNESS_DATA_DIR로 재정의할 수 있습니다. 비밀 정보는 포함되지 않습니다.',
       errors: {
         'invalid-mode': '실행 모드가 올바르지 않습니다.',
@@ -748,6 +864,9 @@
     $('backup-help').textContent = t.backupHelp;
     $('load-backups-btn').textContent = t.backupsLoad;
     $('diagnostics-btn').textContent = t.diagnosticsButton;
+    $('diagnostics-history-title').textContent = t.diagnosticsHistoryTitle;
+    $('diagnostics-history-help').textContent = t.diagnosticsHistoryHelp;
+    $('clear-diagnostics-history-btn').textContent = t.clearDiagnosticsHistory;
     $('copy-report-btn').textContent = t.copyReport;
     $('save-report-btn').textContent = t.saveReport;
     fillProviderSelect($('cindy-provider').value || '');
@@ -1264,6 +1383,15 @@
       if (!c.ok && c.error) detail += (detail ? ' · ' : '') + String(c.error);
       lines.push('[' + (c.ok ? 'OK' : 'FAIL') + '] ' + label + (detail ? ': ' + detail : ''));
     }
+    var suggestions = Array.isArray(diag.suggestions) ? diag.suggestions : [];
+    if (suggestions.length) {
+      lines.push(t.diagnosticsSuggestionsTitle + ':');
+      for (var s = 0; s < suggestions.length; s++) {
+        var item = suggestions[s] || {};
+        var text = (t.suggestions && t.suggestions[item.code]) || item.message || item.code || '';
+        if (text) lines.push('- ' + text);
+      }
+    }
     if (diag.remoteWorkspace) {
       var rw = diag.remoteWorkspace;
       var info = rw.supported ? t.probeSupported : t.probeUnsupported;
@@ -1273,6 +1401,38 @@
     if (diag.ok === false && diag.error) lines.push(t.diagnosticsFailed + ': ' + errorText(diag.error));
     el.setAttribute('data-tone', diag.ok ? 'success' : 'error');
     el.textContent = lines.join('\n');
+  }
+
+  function renderDiagnosticsHistory(entries) {
+    var el = $('diagnostics-history');
+    if (!el) return;
+    var list = Array.isArray(entries) ? entries : [];
+    if (!list.length) { el.textContent = t.diagnosticsHistoryEmpty; return; }
+    var lines = [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i] || {};
+      var when = e.at ? new Date(e.at).toLocaleString() : '';
+      var parts = [when, e.ok ? t.syncOk : t.diagnosticsFailed];
+      if (e.mode) parts.push(e.mode);
+      if (e.pluginVersion) parts.push('v' + e.pluginVersion);
+      if (e.issueCount) parts.push(t.diagnosticsHistoryIssues(e.issueCount));
+      if (e.suggestionCount) parts.push(t.diagnosticsHistorySuggestions(e.suggestionCount));
+      if (!e.ok && e.error) parts.push(e.error);
+      lines.push(parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · '));
+    }
+    el.textContent = lines.join('\n');
+  }
+
+  async function loadDiagnosticsHistory() {
+    try {
+      var res = await request('diagnostics-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) renderDiagnosticsHistory(res.result.entries);
+      else {
+        $('diagnostics-history').textContent = t.diagnosticsHistoryLoadFailed + (res.error ? ': ' + errorText(res.error) : '');
+      }
+    } catch (e) {
+      $('diagnostics-history').textContent = t.diagnosticsHistoryLoadFailed;
+    }
   }
 
   function showPublish(publish) {
@@ -1324,6 +1484,22 @@
       } else setMessage(t.historyClearFailed, 'error');
     } catch (e) {
       setMessage(t.historyClearFailed, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('clear-diagnostics-history-btn').addEventListener('click', async function () {
+    var btn = $('clear-diagnostics-history-btn');
+    btn.disabled = true;
+    try {
+      var res = await request('clear-diagnostics-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) {
+        setMessage(t.diagnosticsHistoryCleared, 'success');
+        loadDiagnosticsHistory();
+      } else setMessage(t.diagnosticsHistoryClearFailed, 'error');
+    } catch (e) {
+      setMessage(t.diagnosticsHistoryClearFailed, 'error');
     } finally {
       btn.disabled = false;
     }
@@ -1411,6 +1587,7 @@
         loadModelCacheStatus();
         loadSyncHistory();
         loadBackups();
+        loadDiagnosticsHistory();
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -1445,6 +1622,7 @@
       if (res.ok && res.diagnostics) {
         lastDiagnosticReport = res.diagnostics.report || '';
         renderDiagnostics(res.diagnostics);
+        loadDiagnosticsHistory();
         $('copy-report-btn').hidden = !lastDiagnosticReport;
         $('copy-report-btn').textContent = t.copyReport;
         $('save-report-btn').hidden = !lastDiagnosticReport;
@@ -1568,6 +1746,7 @@
         loadModelCacheStatus();
         loadSyncHistory();
         loadBackups();
+        loadDiagnosticsHistory();
         loadProfiles((res.config && res.config.profile) || 'cindy');
         loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '', (res.config && res.config.profile) || 'cindy');
         setMessage('');

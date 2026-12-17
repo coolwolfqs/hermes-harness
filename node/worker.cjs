@@ -14,7 +14,8 @@ const { catalogFromPayload, NON_CHAT } = require('./model-catalog.cjs');
 const { getScalar, setScalar, getMappingEntries, getMappingKeys, setMappingEntries } = require('./yaml-sync.cjs');
 const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
-const { redactSensitiveText, sanitizeCheck, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
+const { redactSensitiveText, sanitizeCheck, buildSuggestions, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
+const diagnosticsHistory = require('./diagnostics-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
@@ -1342,7 +1343,16 @@ async function runDiagnostics(params, request) {
     const result = {
       ok: false, error: resolved.error, checks: [], generatedAt, pluginVersion: version,
     };
-    return Object.assign(result, { report: buildDiagnosticsReport(readConfig(), result) });
+    result.suggestions = buildSuggestions(result);
+    result.report = buildDiagnosticsReport(readConfig(), result);
+    try {
+      diagnosticsHistory.record({
+        at: Date.now(), ok: false, mode: result.mode || '', target: result.target || '',
+        pluginVersion: version, issueCount: result.suggestions.length,
+        suggestionCount: result.suggestions.length, error: result.error, report: result.report,
+      });
+    } catch { /* history never breaks diagnostics */ }
+    return result;
   }
   const cfg = resolved.cfg;
   let probe;
@@ -1434,8 +1444,20 @@ async function runDiagnostics(params, request) {
     remoteWorkspace: probe.remoteWorkspace,
     error: ok ? undefined : redactSensitiveText((safeChecks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
   };
+  result.suggestions = buildSuggestions(result);
   result.report = buildDiagnosticsReport(cfg, result);
+  try {
+    diagnosticsHistory.record({
+      at: Date.now(), ok, mode: result.mode, target: result.target || '',
+      pluginVersion: version, issueCount: safeChecks.filter((c) => !c.ok).length,
+      suggestionCount: result.suggestions.length, error: result.error || '', report: result.report,
+    });
+  } catch { /* history never breaks diagnostics */ }
   return result;
+}
+
+function diagnosticsHistoryResult() {
+  return { ok: true, entries: diagnosticsHistory.list() };
 }
 
 function cleanup() {
@@ -1548,6 +1570,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'clearSyncHistory') {
     reply({ jsonrpc: '2.0', id, result: syncHistory.clearHistory() });
+    return;
+  }
+  if (req.method === 'diagnosticsHistory') {
+    reply({ jsonrpc: '2.0', id, result: diagnosticsHistoryResult() });
+    return;
+  }
+  if (req.method === 'clearDiagnosticsHistory') {
+    reply({ jsonrpc: '2.0', id, result: diagnosticsHistory.clear() });
     return;
   }
   if (req.method === 'listBackups') {

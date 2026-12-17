@@ -58,12 +58,64 @@ function buildDiagnosticsReport(cfg, result) {
     if (!check.ok && check.error) parts.push('error=' + check.error);
     lines.push('- [' + (check.ok ? 'OK' : 'FAIL') + '] ' + check.id + (parts.length ? ': ' + parts.join(' | ') : ''));
   }
+  if (Array.isArray(result.suggestions) && result.suggestions.length) {
+    lines.push('suggestions:');
+    for (const item of result.suggestions) {
+      if (!item) continue;
+      lines.push('- [' + (item.severity || 'warning') + '] ' + item.code + (item.message ? ': ' + item.message : ''));
+    }
+  }
   if (result.remoteWorkspace) {
     const rw = result.remoteWorkspace;
     lines.push('remoteWorkspace: ' + (rw.supported ? 'supported' : 'not supported') + (rw.reason ? ' (' + rw.reason + ')' : ''));
   }
   if (!result.ok && result.error) lines.push('error: ' + result.error);
   return redactSensitiveText(lines.join('\n') + '\n');
+}
+
+function buildSuggestions(result) {
+  const out = [];
+  const seen = new Set();
+  const add = (code, checkId, message, severity) => {
+    if (!code || seen.has(code)) return;
+    seen.add(code);
+    out.push({ code, checkId: checkId || '', severity: severity || 'warning', message: message || code });
+  };
+  const checks = result && Array.isArray(result.checks) ? result.checks : [];
+  const failed = checks.filter((c) => c && !c.ok);
+  for (const check of failed) {
+    const id = String(check.id || '');
+    const error = String(check.error || '');
+    if (id === 'baseUrl') add('http-url', id, 'Enter a valid HTTPS base URL (or a confirmed plaintext HTTP URL).', 'error');
+    if (id === 'security') add('http-https', id, 'Use https://, or confirm the plaintext HTTP risk in settings and save again.', 'error');
+    if (id === 'token') add('http-token', id, 'Enter and save the Hermes API Token in the settings page.', 'error');
+    if (id === 'capabilities' || id === 'models' || id === 'health') {
+      if (/401|403|authentication|unauthor/i.test(error)) add('http-auth', id, 'The token was rejected; generate a valid API_SERVER_KEY and save it again.', 'error');
+      else add('http-reachability', id, 'Check that the Hermes API Server is running, reachable, and not blocked by proxy or firewall.', 'warning');
+    }
+    if (id === 'profiles' || id === 'profileConfig') add('profile-missing', id, 'Choose an existing Hermes profile or create its config.yaml first.', 'error');
+    if (id === 'home') add('ssh-home', id, 'Check SSH login permission and the remote $HOME environment.', 'error');
+    if (id === 'hermes') {
+      if (result && result.mode === 'ssh') add('ssh-hermes-path', id, 'Set a remote executable hermes path such as /opt/hermes/bin/hermes.', 'error');
+      else add('hermes-missing', id, 'Install Hermes or set an executable hermes path in settings.', 'error');
+    }
+    if (id === 'acp') add('acp-check', id, 'Run hermes acp --check to inspect dependencies and reinstall Hermes if needed.', 'error');
+    if (id === 'cindyProvider' || id === 'sync') {
+      if (['config-not-found', 'config-busy', 'config-write-failed', 'backup-failed', 'invalid-syncScope'].includes(error)) {
+        add('config-fix', id, 'Check that the Hermes profile config is readable/writable and restore a backup if needed.', 'error');
+      } else {
+        add('cindy-provider', id, 'Open Cindy model provider settings, verify a provider with a valid baseUrl, and select it again.', 'error');
+      }
+    }
+    if (id === 'modelDiscovery') add('model-discovery', id, 'Make sure the Hermes provider has chat models configured, then refresh models or check again.', 'warning');
+  }
+  if (result && result.ok === false && result.error && !out.length) {
+    const code = String(result.error);
+    if (result.mode === 'ssh' && /sshHost|invalid-ssh/i.test(code)) add('ssh-target', '', 'Check the SSH target format, host reachability and login permission.', 'error');
+    else if (/profile/i.test(code)) add('fix-config', '', 'Fix the profile name or settings values and save again.', 'error');
+    else add('generic-check', '', 'Resolve the failed checks and run diagnostics again.', 'warning');
+  }
+  return out;
 }
 
 function diagnosticFilename(date) {
@@ -77,6 +129,7 @@ module.exports = {
   redactSensitiveText,
   sanitizeCheck,
   formatCheckValue,
+  buildSuggestions,
   buildDiagnosticsReport,
   diagnosticFilename,
 };

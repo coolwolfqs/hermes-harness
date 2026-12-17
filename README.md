@@ -92,6 +92,8 @@ Diagnostics center and redacted report:
   - MCP policy note (session servers deduplicated and capped at 16)
   - `remoteWorkspace` support
 - Results are shown as `[OK]` / `[FAIL]` with Copy and Save diagnostic report buttons; Save downloads the redacted report as `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt`.
+- Each failed check produces a localized, actionable suggestion (for example use HTTPS or confirm plaintext HTTP risk, re-save the Token, choose an existing profile, set the SSH Hermes path, or open Cindy model provider settings), included in both the result panel and the report.
+- The newest 10 diagnostics runs are kept in the plugin data directory as redacted summaries (`diagnostics-history.json`, mode 0600), shown in a Diagnostics history panel with a Clear history button.
 - The report is plain text containing plugin version, timestamp, mode, target, checks and error codes. Before output it redacts Bearer tokens, `sk-*` secrets, `api_key` / `token` / `secret` / `password` assignments and credentials embedded in URLs; it never includes the settings Token or private key contents.
 
 Profile discovery and environment probe:

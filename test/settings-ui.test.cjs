@@ -206,8 +206,15 @@ function buildSettingsHarness() {
             { id: 'mcp', ok: true, value: 'dedupe + max 16' },
             { id: 'modelDiscovery', ok: true, value: '3 models' },
           ],
+          suggestions: [{ code: 'model-discovery', checkId: 'modelDiscovery', severity: 'warning', message: 'Refresh models' }],
           report: 'Hermes Harness diagnostics\npluginVersion: 1.9.0\nmode: local\n',
         } };
+      case 'diagnostics-history':
+        return { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [
+          { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.9.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile' },
+        ] } };
+      case 'clear-diagnostics-history':
+        return { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
       default:
         return { type: msg.type + '-result', reqId: msg.reqId, ok: false, error: 'unknown' };
     }
@@ -351,6 +358,9 @@ test('settings page initializes and performs provider, preview, probe and diagno
   await h.elements['diagnostics-btn'].click();
   assert.equal(h.elements['diagnostics-result'].hidden, false);
   assert.match(h.elements['diagnostics-result'].textContent, /1\.9\.0/);
+  assert.match(h.elements['diagnostics-result'].textContent, /修复建议/);
+  assert.match(h.elements['diagnostics-result'].textContent, /确认 Hermes 供应商已配置聊天模型/);
+  assert.match(h.elements['diagnostics-history'].textContent, /invalid-profile/);
   assert.equal(h.elements['copy-report-btn'].hidden, false);
   assert.equal(h.elements['save-report-btn'].hidden, false);
   await h.elements['copy-report-btn'].click();
@@ -384,6 +394,11 @@ test('settings page initializes and performs provider, preview, probe and diagno
   assert.equal(restoreReq.name, '20261217-150000-000-abcdef.yaml');
   assert.equal(restoreReq.profile, 'cindy');
   assert.match(h.elements['message'].textContent, /已恢复上次备份/);
+
+  // Clear diagnostics history.
+  await h.elements['clear-diagnostics-history-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'clear-diagnostics-history'), 'clear diagnostics history');
+  assert.match(h.elements['message'].textContent, /已清空体检历史/);
 
   // Clear sync history.
   await h.elements['clear-history-btn'].click();

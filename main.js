@@ -323,6 +323,20 @@ if (channel) {
           : { type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'diagnostics-history') {
+        const r = await cindy.node.request({ method: 'diagnosticsHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'diagnostics-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'clear-diagnostics-history') {
+        const r = await cindy.node.request({ method: 'clearDiagnosticsHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'list-backups') {
         const params = {};
         if (typeof msg.profile === 'string' && msg.profile.trim()) params.profile = msg.profile.trim();
@@ -368,6 +382,10 @@ if (channel) {
         channel.postMessage({ type: 'sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'clear-sync-history') {
         channel.postMessage({ type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'diagnostics-history') {
+        channel.postMessage({ type: 'diagnostics-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'clear-diagnostics-history') {
+        channel.postMessage({ type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'list-backups') {
         channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'restore-backup') {
