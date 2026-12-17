@@ -1,6 +1,22 @@
 // Publish the Hermes engine's availability, modes and model list to Cindy.
 // The logic page also relays configuration between the settings page and the Node worker,
 // which stores it in a shared JSON file read by the standalone ACP entry.
+function safeMessage(value) {
+  return String(value == null ? '' : value)
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/((?:api[_-]?key|token|secret|password|authorization)["'\s:=]+)([^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .trim()
+    .slice(0, 200);
+}
+
+function errorCode(value, fallback) {
+  const code = typeof value === 'string' ? value.trim() : '';
+  if (/^[a-z][a-z0-9-]{1,63}$/.test(code)) return code;
+  const fb = typeof fallback === 'string' && /^[a-z][a-z0-9-]{1,63}$/.test(fallback) ? fallback : 'worker-failed';
+  return fb;
+}
+
 let lastPublish = 0;
 let syncInFlight = null;
 let syncQueuedForce = null;
@@ -33,7 +49,7 @@ function parseHostResult(res) {
 
 function syncErrorMessage(result) {
   if (!result) return 'empty-result';
-  return String(result.error || result.message || 'sync-failed').slice(0, 200);
+  return errorCode(result.error, 'sync-failed');
 }
 
 function syncView(result) {
@@ -54,10 +70,10 @@ async function performSync() {
   let result;
   try {
     const res = await cindy.node.request({ method: 'syncFromCindy', params: {} });
-    if (!res || !res.ok) result = { ok: false, error: 'worker-failed', message: res && res.message };
+    if (!res || !res.ok) result = { ok: false, error: 'worker-failed', message: safeMessage(res && res.message) };
     else result = res.result || { ok: false, error: 'empty-result' };
   } catch (e) {
-    result = { ok: false, error: 'sync-failed', message: String((e && e.message) || e) };
+    result = { ok: false, error: 'sync-failed', message: safeMessage((e && e.message) || e) };
   }
   if (result && result.ok) {
     syncState.lastSuccessAt = Date.now();
@@ -109,7 +125,7 @@ function syncBridge(force) {
     try {
       return await cindy.node.request({ method: 'http/configure', params: {}, timeoutMs: 20000 });
     } catch (e) {
-      return { ok: false, message: String((e && e.message) || e) };
+      return { ok: false, error: 'worker-failed', message: safeMessage((e && e.message) || e) };
     }
   })().finally(() => {
     if (bridgeInFlight === run) bridgeInFlight = null;
@@ -213,7 +229,7 @@ cindy.onHostMessage(async function (msg) {
   await syncBridge(true);
   const r = await cindy.node.request({ method: 'status', params: {} });
   let publish;
-  try { publish = await publishHarness(true); } catch (e) { publish = { error: String(e) }; }
+  try { publish = await publishHarness(true); } catch (e) { publish = { error: 'worker-failed', message: safeMessage(e) }; }
   await cindy.send(r.ok
     ? { type: 'tool-result', callId: msg.callId, ok: true, result: Object.assign({}, r.result, { publish, sync: providerSync }) }
     : { type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'NODE_REQUEST_FAILED', message: r.message });
@@ -247,7 +263,7 @@ if (channel) {
         const providerSync = await syncProviderFromCindy(true);
         await syncBridge(true);
         let publish;
-        try { publish = await publishHarness(true); } catch (e) { publish = { error: String(e) }; }
+        try { publish = await publishHarness(true); } catch (e) { publish = { error: 'worker-failed', message: safeMessage(e) }; }
         channel.postMessage({ type: 'config-save-result', reqId: msg.reqId, ok: true, config: saved.config, publish, sync: providerSync });
         return;
       }
@@ -368,37 +384,37 @@ if (channel) {
       }
     } catch (e) {
       if (msg.type === 'config-get' || msg.type === 'config-save') {
-        channel.postMessage({ type: msg.type === 'config-get' ? 'config-result' : 'config-save-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: msg.type === 'config-get' ? 'config-result' : 'config-save-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'status-refresh') {
-        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'sync-preview') {
-        channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'profile-list') {
-        channel.postMessage({ type: 'profile-list-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'profile-list-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'provider-list') {
-        channel.postMessage({ type: 'provider-list-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'provider-list-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'env-probe') {
-        channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'run-diagnostics') {
-        channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'model-cache-status') {
-        channel.postMessage({ type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'refresh-model-catalog') {
-        channel.postMessage({ type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'sync-now') {
-        channel.postMessage({ type: 'sync-now-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'sync-now-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'sync-history') {
-        channel.postMessage({ type: 'sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'sync-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'clear-sync-history') {
-        channel.postMessage({ type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'diagnostics-history') {
-        channel.postMessage({ type: 'diagnostics-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'diagnostics-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'clear-diagnostics-history') {
-        channel.postMessage({ type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'list-backups') {
-        channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'restore-backup') {
-        channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+        channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       }
     }
   };

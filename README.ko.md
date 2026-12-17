@@ -112,7 +112,9 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 ```bash
 npm run check    # 모든 소스 구문 검사
 npm test         # 모든 테스트 실행
-npm run verify   # 구문 검사 + 모든 테스트
+npm run verify   # 구문 검사 + 모든 테스트 + 공식 릴리스 사전 점검
 ```
+
+안정성과 진단: `node/error-codes.cjs`가 표준 오류 코드 목록을 정의하며(알 수 없는 예외는 `worker-failed`로 정규화하고 원본 상세는 마스킹), 프로필 설정 쓰기·동기화·백업 복원은 worker 내부 큐로 직렬화됩니다. 동시 모델 발견은 단일 실행으로 공유되고, 설정·모델 캐시·동기화 기록·진단 기록·백업 파일이 손상되면 안전한 기본값으로 복구하거나 잘못된 입력을 거부해 이후 쓰기를 막지 않습니다. `npm run release-check`는 매니페스트, 4개 언어 리소스, README, 아이콘 제한, 호스트 주도 언어 정책, 스테이징 패키지 내용을 검증합니다.
 
 문제 해결 로그: `${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` 및 Cindy 플러그인/작업 로그. SSH 모드에서는 먼저 `hermes_status`로 Hermes 버전과 `acp --check`를 확인하세요. 허용 목록 밖의 추가 SSH 인수는 저장 시 거부됩니다.

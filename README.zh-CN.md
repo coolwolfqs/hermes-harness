@@ -112,7 +112,9 @@ Profile 自动发现与环境探测：
 ```bash
 npm run check    # 检查全部源码语法
 npm test         # 运行全部测试
-npm run verify   # 语法检查 + 全部测试
+npm run verify   # 语法检查 + 全部测试 + 官方发布预检
 ```
+
+稳定性与可诊断性：`node/error-codes.cjs` 定义统一错误码目录（未知异常统一为 `worker-failed`，原始详情脱敏）；profile 配置写入、同步与备份恢复在 worker 内串行执行；并发模型发现单飞去重；设置、模型缓存、同步历史、体检历史与备份文件损坏时会回退安全默认值或拒绝非法输入，不影响后续写入。`npm run release-check` 校验清单字段、四语言资源、README、图标限制、宿主驱动语言策略和暂存发布包内容。
 
 排障日志：`${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` 以及 Cindy 的插件/任务日志。SSH 模式可在设置页先用 `hermes_status` 检查版本与 `acp --check`；额外 SSH 参数若不在白名单内会在保存时被拒绝。

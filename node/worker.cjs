@@ -19,6 +19,7 @@ const diagnosticsHistory = require('./diagnostics-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
+const { errorResult, safeErrorMessage } = require('./error-codes.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 
@@ -617,7 +618,7 @@ function readCindyProviderBaseUrl(providerId) {
       if (!url) { sawInvalidProvider = true; continue; }
       return { ok: true, baseUrl: url, models: modelsFromRuntime(runtime) };
     } catch (e) {
-      lastError = String((e && e.message) || e).slice(0, 200);
+      lastError = safeErrorMessage(e);
     } finally {
       try { if (db) db.close(); } catch { /* ignore */ }
     }
@@ -735,7 +736,7 @@ function listCindyProviders(cfg) {
       const providers = rows.map(summarizeCindyProvider).filter(Boolean);
       if (providers.length) { foundProviders = providers; break; }
     } catch (e) {
-      lastError = String((e && e.message) || e).slice(0, 200);
+      lastError = safeErrorMessage(e);
     } finally {
       try { if (db) db.close(); } catch { /* ignore */ }
     }
@@ -935,6 +936,14 @@ async function syncPreview(params) {
   });
 }
 
+let profileWriteQueue = Promise.resolve();
+
+function withProfileWriteLock(task) {
+  const run = profileWriteQueue.then(task, task);
+  profileWriteQueue = run.catch(() => {});
+  return run;
+}
+
 async function performCindySync() {
   const cfg = readConfig();
   const resolved = resolveEffectiveProvider(undefined, cfg);
@@ -951,7 +960,7 @@ async function performCindySync() {
   let lookup;
   try { lookup = readCindyProviderBaseUrl(providerId); }
   catch (e) {
-    return { ok: false, error: 'cindy-provider-read-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
+    return { ok: false, error: 'cindy-provider-read-failed', providerId, message: safeErrorMessage(e) };
   }
   if (!lookup || !lookup.ok) {
     const out = { ok: false, error: (lookup && lookup.error) || 'cindy-provider-read-failed', providerId };
@@ -972,7 +981,7 @@ async function performCindySync() {
     }
     let backup;
     try { backup = yamlBackup.createBackup(cfg.profile, file.text); }
-    catch (e) { backup = { ok: false, error: 'backup-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+    catch (e) { backup = { ok: false, error: 'backup-failed', message: safeErrorMessage(e) }; }
     if (!backup || !backup.ok) {
       return { ok: false, error: 'backup-failed', providerId, message: backup && backup.message };
     }
@@ -985,7 +994,7 @@ async function performCindySync() {
       fs.renameSync(tmp, file.file);
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-      return { ok: false, error: 'config-write-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
+      return { ok: false, error: 'config-write-failed', providerId, message: safeErrorMessage(e) };
     }
     return Object.assign({ source: 'cindy', backup: backup.name }, planForOutput(plan), autoMeta);
   }
@@ -996,9 +1005,9 @@ async function syncFromCindy() {
   const startedAt = Date.now();
   let result;
   try {
-    result = await performCindySync();
+    result = await withProfileWriteLock(() => performCindySync());
   } catch (e) {
-    result = { ok: false, error: 'sync-failed', message: String((e && e.message) || e).slice(0, 200) };
+    result = { ok: false, error: 'sync-failed', message: safeErrorMessage(e) };
   }
   if (!result || typeof result !== 'object') result = { ok: false, error: 'empty-result' };
   let cfg = readConfig();
@@ -1023,7 +1032,7 @@ async function syncFromCindy() {
   return result;
 }
 
-async function syncProvider(params) {
+async function performSyncProvider(params) {
   const cfg = readConfig();
   const providerId = String((params && params.providerId) || cfg.cindyProviderId || 'newapi').trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider' };
@@ -1060,7 +1069,7 @@ async function syncProvider(params) {
     }
     let backup;
     try { backup = yamlBackup.createBackup(cfg.profile, fs.readFileSync(file, 'utf8')); }
-    catch (e) { backup = { ok: false, error: 'backup-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+    catch (e) { backup = { ok: false, error: 'backup-failed', message: safeErrorMessage(e) }; }
     if (!backup || !backup.ok) return { ok: false, error: 'backup-failed', message: backup && backup.message };
     let mode = 0o600;
     try { mode = before.mode & 0o777; } catch { /* default */ }
@@ -1071,11 +1080,15 @@ async function syncProvider(params) {
       fs.renameSync(tmp, file);
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-      return { ok: false, error: 'config-write-failed', message: String((e && e.message) || e).slice(0, 200) };
+      return { ok: false, error: 'config-write-failed', message: safeErrorMessage(e) };
     }
     return { ok: true, changed: true, providerId, baseUrl, profile: cfg.profile, backup: backup.name };
   }
   return { ok: false, error: 'config-busy' };
+}
+
+async function syncProvider(params) {
+  return withProfileWriteLock(() => performSyncProvider(params));
 }
 
 function listProfileBackups(params) {
@@ -1087,7 +1100,7 @@ function listProfileBackups(params) {
   return Object.assign({ ok: true, profile }, listed.ok ? listed : { backups: [] }, listed.ok ? {} : { error: listed.error });
 }
 
-async function restoreProfileBackup(params) {
+async function performRestoreProfileBackup(params) {
   const cfg = readConfig();
   const override = applyProfileOverride(cfg, params);
   if (!override.ok) return override;
@@ -1116,7 +1129,7 @@ async function restoreProfileBackup(params) {
     fs.renameSync(tmp, file);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-    return { ok: false, error: 'config-write-failed', message: String((e && e.message) || e).slice(0, 200) };
+    return { ok: false, error: 'config-write-failed', message: safeErrorMessage(e) };
   }
   return {
     ok: true,
@@ -1124,6 +1137,10 @@ async function restoreProfileBackup(params) {
     profile,
     safetyBackup: safety && safety.ok ? safety.name : '',
   };
+}
+
+async function restoreProfileBackup(params) {
+  return withProfileWriteLock(() => performRestoreProfileBackup(params));
 }
 
 function listProfilesResult() {
@@ -1434,7 +1451,7 @@ async function runDiagnostics(params, request) {
   let lookup = null;
   if (resolvedProvider.ok) {
     try { lookup = readCindyProviderBaseUrl(providerId); }
-    catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+    catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: safeErrorMessage(e) }; }
   } else {
     lookup = { ok: false, error: resolvedProvider.error || 'provider-not-found', message: resolvedProvider.message };
   }
@@ -1535,7 +1552,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
         }),
       }),
-    }), (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    }), (e) => fail(-32000, safeErrorMessage(e, 300)));
     return;
   }
   if (req.method === 'models') {
@@ -1543,7 +1560,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     listModels(cfg, req).then((result) => {
       scheduleModelRefresh(readConfig());
       reply({ jsonrpc: '2.0', id, result });
-    }, (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    }, (e) => fail(-32000, safeErrorMessage(e, 300)));
     return;
   }
   if (req.method === 'modelCacheStatus') {
@@ -1557,7 +1574,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'refreshModelCatalog') {
     refreshModelCatalogNow(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   if (req.method === 'listCindyProviders') {
@@ -1569,7 +1586,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       reply({ jsonrpc: '2.0', id, result: listCindyProviders(configOverride.cfg) });
     } catch (e) {
-      reply({ jsonrpc: '2.0', id, result: { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) } });
+      reply({ jsonrpc: '2.0', id, result: errorResult('cindy-provider-read-failed', e) });
     }
     return;
   }
@@ -1579,12 +1596,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'probeEnvironment') {
     probeEnvironment(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200), checks: [] } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e, { checks: [] }) }));
     return;
   }
   if (req.method === 'runDiagnostics') {
     runDiagnostics(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200), checks: [] } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e, { checks: [] }) }));
     return;
   }
   if (req.method === 'getConfig') {
@@ -1593,29 +1610,29 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'setConfig') {
     setConfig(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+      (e) => fail(-32000, safeErrorMessage(e, 300)));
     return;
   }
   if (req.method === 'http/configure') {
     configureBridge(params, req).then((result) => {
       scheduleModelRefresh(readConfig());
       reply({ jsonrpc: '2.0', id, result });
-    }, (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    }, (e) => fail(-32000, safeErrorMessage(e, 300)));
     return;
   }
   if (req.method === 'syncProvider') {
     syncProvider(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   if (req.method === 'syncPreview') {
     syncPreview(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   if (req.method === 'syncFromCindy') {
     syncFromCindy().then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   if (req.method === 'syncHistory') {
@@ -1640,7 +1657,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'restoreBackup') {
     restoreProfileBackup(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
-      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   fail(-32601, 'Method not found');

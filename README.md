@@ -112,7 +112,9 @@ Path resolution lives in `node/paths.cjs` and covers macOS / Linux XDG / Windows
 ```bash
 npm run check    # syntax-check all sources
 npm test         # run all tests
-npm run verify   # syntax checks + all tests
+npm run verify   # syntax checks + all tests + official release-check
 ```
+
+Stability and diagnostics: `node/error-codes.cjs` defines the canonical error-code catalog (unknown exceptions normalize to `worker-failed` and raw details are redacted); profile config writes, syncs and backup restores are serialized through an in-worker queue; concurrent model discovery is single-flight; corrupted settings, model cache, sync history, diagnostics history, and backup files recover to safe defaults or reject invalid input without breaking later writes. `npm run release-check` validates manifest fields, four locales, READMEs, icon bounds, host-driven locale policy and staged package contents.
 
 Troubleshooting logs: `${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` and Cindy's plugin/task logs. In SSH mode, run `hermes_status` first to verify the Hermes version and `acp --check`; extra SSH arguments outside the whitelist are rejected on save.
