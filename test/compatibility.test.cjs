@@ -84,7 +84,7 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   }
 
   const ghost = JSON.parse(fs.readFileSync(path.join(ROOT, 'ghost.json'), 'utf8'));
-  assert.equal(ghost.version, '1.11.0');
+  assert.equal(ghost.version, '1.12.0');
   assert.equal(ghost.readme.en, 'README.md');
   assert.equal(ghost.readme['zh-CN'], 'README.zh-CN.md');
   assert.ok(ghost.readme.ja, 'ghost.json readme.ja missing');

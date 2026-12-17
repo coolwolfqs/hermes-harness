@@ -107,7 +107,7 @@ test('builds actionable localized suggestion codes for failed checks and include
   const text = report.buildDiagnosticsReport(
     { mode: 'http', profile: 'work', syncScope: 'url' },
     {
-      ok: false, generatedAt: '2026-12-17T00:00:00.000Z', pluginVersion: '1.11.0', target: 'https://x',
+      ok: false, generatedAt: '2026-12-17T00:00:00.000Z', pluginVersion: '1.12.0', target: 'https://x',
       checks: [], suggestions, remoteWorkspace: { supported: false, reason: 'http' }, error: 'failed',
     },
   );

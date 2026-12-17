@@ -17,7 +17,7 @@ test('diagnostics history keeps 10 newest redacted records and clears safely', (
       ok: i % 2 === 0,
       mode: 'local',
       target: 'profile work',
-      pluginVersion: '1.11.0',
+      pluginVersion: '1.12.0',
       issueCount: i % 3,
       suggestionCount: i % 2,
       error: i % 2 ? 'Authorization: Bearer topsecret token=leak-me' : '',
