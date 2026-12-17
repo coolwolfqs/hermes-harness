@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.12.0：相较 1.11.0，设置页界面语言改为跟随 Cindy 宿主 /app-context（移除浏览器语言推断）；新增官方插件发布预检 release-check（清单字段、四语言资源与工具/凭证对齐、README 同步标记、图标限制、宿主语言策略、暂存发布包边界）；新增统一错误码目录与异常消息脱敏，profile 配置写入/同步/恢复串行化，补强并发单飞与损坏状态恢复；设置页补齐全部按钮、四语言、空态与失败态交互测试，增加深色模式回退与 480px 窄屏布局，并同步四语言 README 与发布说明检查。",
+  "releaseNotes": "1.13.0：相较 1.12.0，增强 Windows/Linux 跨平台适配：Windows Hermes .cmd/.bat shim 经 cmd.exe 加引号参数启动，重命名锁自动重试，文件 symlink 不可用时远程工作区凭据复制回退；适配 Hermes v1.0.6 ACP 新能力：session/fork 转发与隔离处理、HTTP ACP session/fork 与 sessionCapabilities、fork 继承模型与推理档位，本地远程工作区临时 profile 强制 gateway.standalone: true；HTTP/SSH 边界增强：HTTP 桥接路径白名单与路径穿越/编码穿越拒绝、远端错误消息脱敏、SSE 事件 1 MiB 缓冲上限；SSH 目标拒绝前导连字符并支持方括号 IPv6 主机。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

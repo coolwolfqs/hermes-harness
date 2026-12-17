@@ -166,7 +166,9 @@ function buildSshArgs(cfg, remoteCommand, options) {
   if (jump) args.push('-J', jump);
   const extra = parseSshExtraArgs(cfg && cfg.sshExtraArgs);
   if (extra.ok && extra.tokens.length) args.push(...extra.tokens);
-  args.push(String((cfg && cfg.sshHost) || ''), String(remoteCommand || ''));
+  const host = String((cfg && cfg.sshHost) || '');
+  if (!host || host.startsWith('-') || /[\r\n\0\s]/.test(host)) throw new Error('invalid ssh host');
+  args.push(host, String(remoteCommand || ''));
   return args;
 }
 

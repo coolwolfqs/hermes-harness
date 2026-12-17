@@ -387,7 +387,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'diagnosticsHistory') return { ok: true, result: { ok: true, entries: [{ at: 1797488000000, ok: false, mode: 'local', error: 'invalid-profile' }] } };
           if (req.method === 'clearDiagnosticsHistory') return { ok: true, result: { ok: true, entries: [] } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
-          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.12.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
+          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.13.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
         },
       },
@@ -693,6 +693,10 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.equal(direct.status, 200);
     const forbidden = await fetch('http://127.0.0.1:' + rt.port + '/health');
     assert.equal(forbidden.status, 403);
+    const deniedAdmin = await fetch('http://127.0.0.1:' + rt.port + '/admin', { headers: { 'x-cindy-hermes-bridge': rt.token } });
+    assert.equal(deniedAdmin.status, 400);
+    const deniedTraversal = await fetch('http://127.0.0.1:' + rt.port + '/api/%2e%2e/secret', { headers: { 'x-cindy-hermes-bridge': rt.token } });
+    assert.equal(deniedTraversal.status, 400);
 
     // Spawn the ACP entry in HTTP mode.
     const child = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js')], {
@@ -1345,6 +1349,11 @@ test('HTTP ACP parses chunked CRLF multi-line SSE and aborts cancelled streams',
           if (cancelReadyResolve) cancelReadyResolve();
           return;
         }
+        if (body.includes('oversize-me')) {
+          res.write('event: assistant.delta\ndata: {"delta":"' + 'x'.repeat(1024 * 1024 + 100) + '"}\n\n');
+          res.end();
+          return;
+        }
         const chunks = [
           '\uFEFF: keepalive\r\nid: 1\r\nevent: assistant.delta\r\ndata: {"event":"assistant.delta",\r\ndata: "delta":"Hel"}\r\n\r\n',
           'event: assistant.delta\r\ndata: {"delta":"lo"}\r\n\r\n',
@@ -1430,6 +1439,10 @@ test('HTTP ACP parses chunked CRLF multi-line SSE and aborts cancelled streams',
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(stopCalls, 1);
     assert.ok(remoteLog.filter((r) => r.url.startsWith('/v1/runs/')).every((r) => r.auth === 'Bearer remote-secret'));
+
+    const oversize = await rpc('session/prompt', { sessionId: 'remote-s2', prompt: 'oversize-me' });
+    assert.ok(oversize.error);
+    assert.match(oversize.error.message, /SSE event exceeded/);
   } finally {
     if (child) { child.stdin.end(); child.kill(); }
     worker.stop();
@@ -2426,7 +2439,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '1 models');
     assert.equal(diag.result.remoteWorkspace.supported, true);
     assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
-    assert.match(diag.result.report, /pluginVersion: 1\.12\.0/);
+    assert.match(diag.result.report, /pluginVersion: 1\.13\.0/);
     assert.match(diag.result.report, /- \[OK\] profileConfig:/);
     assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
     assert.ok(!diag.result.report.includes('identity'));

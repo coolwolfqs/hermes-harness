@@ -34,7 +34,7 @@ const DEFAULTS = Object.freeze({
 });
 
 const PROFILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const HOST_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/;
+const HOST_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*@(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])$/;
 const CWD_RE = /^\/[A-Za-z0-9._\/-]*$/;
 const MAX_PATH = 1024;
 

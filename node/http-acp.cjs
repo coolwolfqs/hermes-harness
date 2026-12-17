@@ -14,6 +14,8 @@ const { runtimeFilePath, readConfig } = require('./config.cjs');
 const { catalogFromPayload, decodeModelId } = require('./model-catalog.cjs');
 const modelCache = require('./model-cache.cjs');
 
+const MAX_SSE_BUFFER_BYTES = 1024 * 1024;
+
 function short(text, max) {
   const s = String(text == null ? '' : text).trim();
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
@@ -69,6 +71,13 @@ async function bridgeFetch(path, init, options) {
   }
 }
 
+function redactRemoteMessage(text) {
+  return String(text == null ? '' : text)
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/((?:api[_-]?key|token|secret|password|authorization)["'\s:=]+)([^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@');
+}
+
 async function responseError(res) {
   let text = '';
   try { text = await res.text(); } catch { /* ignore */ }
@@ -77,7 +86,7 @@ async function responseError(res) {
     const data = JSON.parse(text);
     message = (data && data.error && (data.error.message || data.error)) || (data && data.message) || text;
   } catch { /* keep raw text */ }
-  return new Error('Hermes HTTP API error (HTTP ' + res.status + ')' + (message ? ': ' + short(message, 300) : ''));
+  return new Error('Hermes HTTP API error (HTTP ' + res.status + ')' + (message ? ': ' + redactRemoteMessage(short(message, 300)) : ''));
 }
 
 function buildPromptContent(prompt) {
@@ -575,6 +584,9 @@ function start() {
           let text = decoder.decode(value, { stream: true });
           if (firstChunk) { text = text.replace(/^\uFEFF/, ''); firstChunk = false; }
           buffer += text;
+          if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_BUFFER_BYTES) {
+            throw Object.assign(new Error('Hermes HTTP SSE event exceeded ' + MAX_SSE_BUFFER_BYTES + ' bytes'), { code: -32000 });
+          }
           let idx;
           while ((idx = buffer.indexOf('\n')) >= 0) {
             const line = buffer.slice(0, idx);

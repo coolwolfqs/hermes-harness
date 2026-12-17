@@ -62,7 +62,11 @@ test('cross-platform config and SSH validation stays portable', () => {
   assert.equal(config.validateConfig({ mode: 'http', baseUrl: 'https://example.test/path' }).ok, true);
   assert.equal(config.validateConfig({ mode: 'http', baseUrl: 'http://example.test' }).error, 'insecure-http-unconfirmed');
   assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@h', sshPort: '2200', sshProfile: 'work' }).ok, true);
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@[2001:db8::1]' }).ok, true);
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: '-oProxyCommand@host' }).error, 'invalid-sshHost');
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@-host' }).error, 'invalid-sshHost');
   assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@h', sshExtraArgs: '-o ProxyCommand=id' }).error, 'invalid-sshExtraArgs');
+  assert.throws(() => ssh.buildSshArgs({ sshHost: '-bad@host' }, 'true'), /invalid ssh host/);
 
   assert.equal(ssh.remoteHermesCommand({ sshHermesPath: '~/bin/hermes' }, ['acp']), '"$HOME"/\'bin/hermes\' acp');
   assert.equal(ssh.remoteHermesCommand({ sshHermesPath: 'hermes', sshProfile: 'work' }, ssh.remoteProfileArgs({ sshProfile: 'work' }).concat(['acp'])), 'hermes -p work acp');
@@ -84,7 +88,7 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   }
 
   const ghost = JSON.parse(fs.readFileSync(path.join(ROOT, 'ghost.json'), 'utf8'));
-  assert.equal(ghost.version, '1.12.0');
+  assert.equal(ghost.version, '1.13.0');
   assert.equal(ghost.readme.en, 'README.md');
   assert.equal(ghost.readme['zh-CN'], 'README.zh-CN.md');
   assert.ok(ghost.readme.ja, 'ghost.json readme.ja missing');

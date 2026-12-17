@@ -137,9 +137,12 @@ function startBridgeServer() {
         return;
       }
       const reqUrl = req.url || '/';
-      if (!reqUrl.startsWith('/') || /[\r\n]/.test(reqUrl)) {
+      if (!reqUrl.startsWith('/') || /[\r\n]/.test(reqUrl)
+          || reqUrl.includes('\\') || /(?:^|\/)\.\.(?:\/|\?|$)/.test(reqUrl)
+          || /%2e%2e|%5c/i.test(reqUrl)
+          || !/^\/(?:health(?:$|\?)|api\/|v1\/)/.test(reqUrl)) {
         req.resume();
-        sendError(400, 'invalid path');
+        sendError(400, 'invalid or disallowed bridge path');
         return;
       }
       let target;
