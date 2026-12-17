@@ -220,7 +220,7 @@ function buildSettingsHarness() {
         } };
       case 'diagnostics-history':
         return { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [
-          { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.10.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile' },
+          { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.10.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile', report: 'Hermes Harness diagnostics\npluginVersion: 1.10.0\nmode: local\nhistory: true\n' },
         ] } };
       case 'clear-diagnostics-history':
         return { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
@@ -381,6 +381,23 @@ test('settings page initializes and performs provider, preview, probe and diagno
   assert.equal(h.downloads[0].href, 'blob:hermes-test-1');
   assert.match(h.blobs[0].parts.join(''), /Hermes Harness diagnostics/);
   assert.equal(h.elements['message'].getAttribute('data-tone'), 'success');
+
+  // Open a stored diagnostics history report and reuse copy/save actions.
+  const historyRow = h.elements['diagnostics-history-list'].children[0];
+  assert.ok(historyRow);
+  const viewBtn = historyRow.children.find((c) => c.tagName === 'BUTTON');
+  assert.ok(viewBtn);
+  assert.equal(viewBtn.textContent, '查看报告');
+  await viewBtn.click();
+  assert.equal(h.elements['diagnostics-history-detail'].hidden, false);
+  assert.match(h.elements['diagnostics-history-detail'].textContent, /history: true/);
+  assert.equal(viewBtn.textContent, '收起报告');
+  await h.elements['copy-report-btn'].click();
+  assert.equal(h.copied.length, 2);
+  assert.match(h.copied[1], /history: true/);
+  await viewBtn.click();
+  assert.equal(h.elements['diagnostics-history-detail'].hidden, true);
+  assert.equal(viewBtn.textContent, '查看报告');
 
   // Manual model catalog refresh bypasses TTL and renders the model list.
   await h.elements['refresh-models-btn'].click();

@@ -96,7 +96,7 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   }
 
   const html = fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8');
-  for (const id of ['profile', 'ssh-profile', 'cindy-provider', 'provider-hint', 'sync-scope', 'sync-preview-btn', 'sync-now-btn', 'clear-history-btn', 'load-backups-btn', 'sync-history', 'backup-list', 'probe-btn', 'diagnostics-btn', 'diagnostics-history', 'diagnostics-history-title', 'diagnostics-history-help', 'clear-diagnostics-history-btn', 'copy-report-btn', 'save-report-btn', 'model-cache-status', 'refresh-models-btn', 'model-list', 'probe-result', 'diagnostics-result']) {
+  for (const id of ['profile', 'ssh-profile', 'cindy-provider', 'provider-hint', 'sync-scope', 'sync-preview-btn', 'sync-now-btn', 'clear-history-btn', 'load-backups-btn', 'sync-history', 'backup-list', 'probe-btn', 'diagnostics-btn', 'diagnostics-history', 'diagnostics-history-list', 'diagnostics-history-detail', 'diagnostics-history-title', 'diagnostics-history-help', 'clear-diagnostics-history-btn', 'copy-report-btn', 'save-report-btn', 'model-cache-status', 'refresh-models-btn', 'model-list', 'probe-result', 'diagnostics-result']) {
     assert.ok(html.includes('id="' + id + '"'), 'missing settings element ' + id);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

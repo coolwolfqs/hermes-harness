@@ -93,7 +93,7 @@ Provider 全量联动与预览：
   - `remoteWorkspace` 支持情况
 - 体检结果以 `[OK]` / `[FAIL]` 展示，并提供“复制诊断报告”和“保存诊断报告”按钮；“保存诊断报告”会将脱敏报告下载为 `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt`。
 - 每个失败检查项都会生成可执行的本地化修复建议（如改用 HTTPS 或确认明文 HTTP 风险、重新保存 Token、选择已存在的 profile、填写 SSH 远端 hermes 路径、打开 Cindy 模型供应商设置），同时展示在结果面板和报告中。
-- 最近 10 次体检记录以脱敏摘要保存在插件数据目录 `diagnostics-history.json`（权限 0600），设置页提供“体检历史”面板与“清空体检历史”按钮。
+- 最近 10 次体检记录以脱敏摘要保存在插件数据目录 `diagnostics-history.json`（权限 0600），设置页提供“体检历史”面板与“清空体检历史”按钮；每条历史可展开查看脱敏报告，并复用“复制/保存诊断报告”按钮。
 - 诊断报告为纯文本，包含插件版本、生成时间、模式、目标、检查项和错误码；生成前会脱敏 Bearer Token、`sk-*` 形式的密钥、`api_key` / `token` / `secret` / `password` 赋值以及 URL 内嵌凭据，不包含设置文件中的 Token 或私钥内容。
 
 Profile 自动发现与环境探测：

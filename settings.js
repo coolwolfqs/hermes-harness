@@ -167,6 +167,8 @@
       refreshingModels: '刷新模型中…',
       refreshModelsDone: '模型列表已刷新。',
       refreshModelsFailed: '刷新模型列表失败。',
+      viewReport: '查看报告',
+      hideReport: '收起报告',
       diagnosticsSuggestionsTitle: '修复建议',
       diagnosticsHistoryTitle: '体检历史',
       diagnosticsHistoryHelp: '最近 10 次体检记录（已脱敏），可展开查看摘要并清空。',
@@ -368,6 +370,8 @@
       refreshingModels: 'Refreshing models…',
       refreshModelsDone: 'Model list refreshed.',
       refreshModelsFailed: 'Could not refresh models.',
+      viewReport: 'View report',
+      hideReport: 'Hide report',
       diagnosticsSuggestionsTitle: 'Suggested fixes',
       diagnosticsHistoryTitle: 'Diagnostics history',
       diagnosticsHistoryHelp: 'Last 10 redacted diagnostics runs; review summaries and clear the history here.',
@@ -569,6 +573,8 @@
       refreshingModels: 'モデル一覧を更新中…',
       refreshModelsDone: 'モデル一覧を更新しました。',
       refreshModelsFailed: 'モデル一覧を更新できませんでした。',
+      viewReport: 'レポートを表示',
+      hideReport: 'レポートを隠す',
       diagnosticsSuggestionsTitle: '修復のヒント',
       diagnosticsHistoryTitle: '診断履歴',
       diagnosticsHistoryHelp: '直近 10 回のマスク済み診断記録です。概要を確認し、ここから履歴を消去できます。',
@@ -770,6 +776,8 @@
       refreshingModels: '모델 목록 새로고침 중…',
       refreshModelsDone: '모델 목록을 새로고침했습니다.',
       refreshModelsFailed: '모델 목록을 새로고침하지 못했습니다.',
+      viewReport: '보고서 보기',
+      hideReport: '보고서 숨기기',
       diagnosticsSuggestionsTitle: '수정 제안',
       diagnosticsHistoryTitle: '진단 기록',
       diagnosticsHistoryHelp: '최근 10회의 마스킹된 진단 기록입니다. 요약을 확인하고 여기서 기록을 지울 수 있습니다.',
@@ -1437,9 +1445,16 @@
     el.textContent = lines.join('\n');
   }
 
+  var selectedDiagnosticsHistory = -1;
+
   function renderDiagnosticsHistory(entries) {
     var el = $('diagnostics-history');
+    var rowList = $('diagnostics-history-list');
+    var detail = $('diagnostics-history-detail');
     if (!el) return;
+    if (rowList) rowList.innerHTML = '';
+    if (detail) { detail.hidden = true; detail.textContent = ''; }
+    selectedDiagnosticsHistory = -1;
     var list = Array.isArray(entries) ? entries : [];
     if (!list.length) { el.textContent = t.diagnosticsHistoryEmpty; return; }
     var lines = [];
@@ -1452,7 +1467,41 @@
       if (e.issueCount) parts.push(t.diagnosticsHistoryIssues(e.issueCount));
       if (e.suggestionCount) parts.push(t.diagnosticsHistorySuggestions(e.suggestionCount));
       if (!e.ok && e.error) parts.push(e.error);
-      lines.push(parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · '));
+      var summary = parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · ');
+      lines.push((i + 1) + '. ' + summary);
+      if (rowList) {
+        (function (entry, idx) {
+          if (!entry || !entry.report) return;
+          var row = document.createElement('div');
+          row.className = 'backup-row';
+          var span = document.createElement('span');
+          span.textContent = summary;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = t.viewReport;
+          btn.addEventListener('click', function () {
+            var detailEl = $('diagnostics-history-detail');
+            if (!detailEl) return;
+            if (selectedDiagnosticsHistory === idx && !detailEl.hidden) {
+              detailEl.hidden = true;
+              detailEl.textContent = '';
+              selectedDiagnosticsHistory = -1;
+              btn.textContent = t.viewReport;
+              return;
+            }
+            selectedDiagnosticsHistory = idx;
+            detailEl.hidden = false;
+            detailEl.textContent = entry.report;
+            lastDiagnosticReport = entry.report;
+            $('copy-report-btn').hidden = false;
+            $('save-report-btn').hidden = false;
+            btn.textContent = t.hideReport;
+          });
+          row.appendChild(span);
+          row.appendChild(btn);
+          rowList.appendChild(row);
+        })(e, i);
+      }
     }
     el.textContent = lines.join('\n');
   }
