@@ -76,6 +76,8 @@ class FakeElement {
 
 function buildSettingsHarness(options) {
   const hostLocale = options && options.locale ? options.locale : 'zh-CN';
+  const failTypes = new Set((options && options.fail) || []);
+  const empty = !!(options && options.empty);
   const html = fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8');
   const elements = {};
   const tagRe = /<([a-z0-9]+)[^>]*\bid="([^"]+)"[^>]*>/gi;
@@ -148,10 +150,14 @@ function buildSettingsHarness(options) {
     modelCache,
   };
 
+  const initialConfig = Object.assign({}, baseConfig, (options && options.config) || {});
+  const emptyCache = Object.assign({}, modelCache, { hasCache: false, hit: false, modelCount: 0, fresh: false, updatedAt: null });
+
   function responseFor(msg) {
+    if (failTypes.has(msg.type)) return { type: msg.type + '-result', reqId: msg.reqId, ok: false, error: 'worker-failed' };
     switch (msg.type) {
       case 'config-get':
-        return { type: 'config-result', reqId: msg.reqId, ok: true, config: baseConfig };
+        return { type: 'config-result', reqId: msg.reqId, ok: true, config: initialConfig };
       case 'config-save':
         return { type: 'config-save-result', reqId: msg.reqId, ok: true, config: msg.config, publish, sync: publish.sync };
       case 'provider-list':
@@ -161,7 +167,7 @@ function buildSettingsHarness(options) {
           { id: 'default', exists: true }, { id: 'cindy', exists: true }, { id: 'work', exists: true },
         ] } };
       case 'model-cache-status':
-        return { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: modelCache };
+        return { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: empty ? emptyCache : modelCache };
       case 'refresh-model-catalog':
         return { type: 'refresh-model-catalog-result', reqId: msg.reqId, ok: true, result: {
           ok: true,
@@ -176,13 +182,13 @@ function buildSettingsHarness(options) {
           ok: true, changed: true, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1',
         } };
       case 'sync-history':
-        return { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [
+        return { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: empty ? [] : [
           { at: now.getTime(), ok: true, providerId: 'newapi', profile: 'cindy', scope: 'url', changed: true, changesCount: 2, auto: true },
         ] } };
       case 'clear-sync-history':
         return { type: 'clear-sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
       case 'list-backups':
-        return { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: { ok: true, profile: 'cindy', backups: [
+        return { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: { ok: true, profile: 'cindy', backups: empty ? [] : [
           { name: '20261217-150000-000-abcdef.yaml', profile: 'cindy', size: 120, createdAt: now.getTime() },
         ] } };
       case 'restore-backup':
@@ -200,7 +206,19 @@ function buildSettingsHarness(options) {
             { kind: 'models', path: 'providers.newapi.models', added: ['m1'], removed: ['old'], kept: ['m2'] },
           ],
         } };
-      case 'env-probe':
+      case 'env-probe': {
+        if (msg.config && msg.config.mode === 'ssh') {
+          return { type: 'env-probe-result', reqId: msg.reqId, ok: true, probe: {
+            ok: true, mode: 'ssh', target: 'root@10.1.1.55', home: '/home/tester', version: 'v1.2.3',
+            profiles: ['default', 'work', 'other'], remoteWorkspace: { supported: true },
+            checks: [
+              { id: 'home', ok: true, value: '/home/tester' },
+              { id: 'hermes', ok: true, value: 'v1.2.3' },
+              { id: 'profiles', ok: true, value: ['default', 'work', 'other'], selected: msg.config.sshProfile || 'default' },
+              { id: 'acp', ok: true, value: 'Hermes ACP check OK' },
+            ],
+          } };
+        }
         return { type: 'env-probe-result', reqId: msg.reqId, ok: true, probe: {
           ok: true, mode: 'local', target: 'profile cindy', version: 'v1.2.3',
           checks: [
@@ -209,6 +227,7 @@ function buildSettingsHarness(options) {
           ],
           remoteWorkspace: { supported: true },
         } };
+      }
       case 'run-diagnostics':
         return { type: 'run-diagnostics-result', reqId: msg.reqId, ok: true, diagnostics: {
           ok: true, mode: 'local', pluginVersion: '1.11.0', remoteWorkspace: { supported: true },
@@ -220,7 +239,7 @@ function buildSettingsHarness(options) {
           report: 'Hermes Harness diagnostics\npluginVersion: 1.11.0\nmode: local\n',
         } };
       case 'diagnostics-history':
-        return { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [
+        return { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: empty ? [] : [
           { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.11.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile', report: 'Hermes Harness diagnostics\npluginVersion: 1.11.0\nmode: local\nhistory: true\n' },
         ] } };
       case 'clear-diagnostics-history':
@@ -279,6 +298,7 @@ function buildSettingsHarness(options) {
       return { ok: true, status: 200, async json() { return [{ key: 'hermes_api_token', saved: true, tail: 'abcd' }]; } };
     }
     if (url === '/secrets/hermes_api_token' && options && options.method === 'PUT') {
+      if (failTypes.has('secrets-put')) return { ok: false, status: 500, async json() { return { ok: false }; } };
       return { ok: true, status: 200, async json() { return { ok: true }; } };
     }
     if (url === '/harnesses/open-settings') {
@@ -497,4 +517,104 @@ test('settings page follows host /app-context locale and falls back to English',
   await fallback.waitFor(() => fallback.requests.some((r) => r.type === 'provider-list'), 'fallback init');
   assert.equal(fallback.context.document.documentElement.lang, 'en');
   assert.match(fallback.elements['mode'].options[0].textContent, /local/i);
+});
+
+
+test('settings page covers SSH mode fields, profile discovery, open-models and empty states', async () => {
+  const ssh = buildSettingsHarness({
+    config: { mode: 'ssh', sshHost: 'root@10.1.1.55', sshProfile: 'work', sshCwd: '/srv/project' },
+  });
+  await ssh.waitFor(() => ssh.requests.some((r) => r.type === 'provider-list'), 'ssh init');
+  assert.equal(ssh.elements['ssh-section'].hidden, false);
+  assert.equal(ssh.elements['local-section'].hidden, true);
+  assert.equal(ssh.elements['ssh-host'].value, 'root@10.1.1.55');
+  assert.equal(ssh.elements['ssh-cwd'].value, '/srv/project');
+  assert.equal(ssh.elements['ssh-profile'].value, 'work');
+
+  await ssh.elements['probe-btn'].click();
+  assert.equal(ssh.elements['ssh-profile'].options.some((o) => o.value === 'other'), true);
+  assert.equal(ssh.elements['ssh-profile'].value, 'work');
+  assert.match(ssh.elements['probe-result'].textContent, /\[OK\]/);
+
+  await ssh.elements['save'].click();
+  const saved = ssh.requests.find((r) => r.type === 'config-save');
+  assert.ok(saved);
+  assert.equal(saved.config.mode, 'ssh');
+  assert.equal(saved.config.sshHost, 'root@10.1.1.55');
+  assert.equal(saved.config.sshProfile, 'work');
+
+  await ssh.waitFor(() => ssh.elements['open-models'].hidden === false, 'open models button');
+  await ssh.elements['open-models'].click();
+  assert.ok(ssh.fetchCalls.some((c) => c.url === '/harnesses/open-settings' && c.options.method === 'POST'));
+
+  const empty = buildSettingsHarness({ empty: true, config: { mode: 'local' } });
+  await empty.waitFor(() => empty.requests.some((r) => r.type === 'diagnostics-history') && empty.requests.some((r) => r.type === 'list-backups'), 'empty init');
+  assert.match(empty.elements['sync-history'].textContent, /暂无同步历史/);
+  assert.match(empty.elements['backup-list'].textContent, /暂无配置备份/);
+  assert.match(empty.elements['diagnostics-history'].textContent, /暂无体检历史/);
+  assert.match(empty.elements['model-cache-status'].textContent, /暂无缓存/);
+  assert.equal(empty.elements['diagnostics-history-list'].children.length, 0);
+});
+
+test('settings page renders failure states for actions, provider load, config load and vault save', async () => {
+  const failAll = buildSettingsHarness({
+    fail: ['provider-list', 'model-cache-status', 'sync-history', 'list-backups', 'diagnostics-history',
+      'sync-preview', 'env-probe', 'run-diagnostics', 'sync-now', 'refresh-model-catalog',
+      'clear-sync-history', 'clear-diagnostics-history', 'clear-sync-history', 'list-backups'],
+  });
+  await failAll.waitFor(() => failAll.requests.some((r) => r.type === 'provider-list') && failAll.elements['model-cache-status'].getAttribute('data-tone') === 'error', 'failure init');
+  assert.equal(failAll.elements['provider-hint'].hidden, false);
+  assert.equal(failAll.elements['provider-hint'].getAttribute('data-tone'), 'error');
+  assert.match(failAll.elements['backup-list'].textContent, /读取配置备份失败/);
+
+  await failAll.elements['sync-preview-btn'].click();
+  assert.equal(failAll.elements['sync-preview'].hidden, false);
+  assert.equal(failAll.elements['sync-preview'].getAttribute('data-tone'), 'error');
+
+  await failAll.elements['probe-btn'].click();
+  assert.equal(failAll.elements['probe-result'].hidden, false);
+  assert.equal(failAll.elements['probe-result'].getAttribute('data-tone'), 'error');
+
+  await failAll.elements['diagnostics-btn'].click();
+  assert.equal(failAll.elements['diagnostics-result'].hidden, false);
+  assert.equal(failAll.elements['diagnostics-result'].getAttribute('data-tone'), 'error');
+
+  await failAll.elements['refresh-models-btn'].click();
+  assert.equal(failAll.elements['message'].getAttribute('data-tone'), 'error');
+  await failAll.elements['sync-now-btn'].click();
+  assert.equal(failAll.elements['message'].getAttribute('data-tone'), 'error');
+  await failAll.elements['clear-diagnostics-history-btn'].click();
+  assert.match(failAll.elements['message'].textContent, /清空体检历史失败/);
+  await failAll.elements['clear-history-btn'].click();
+  assert.match(failAll.elements['message'].textContent, /清空同步历史失败/);
+
+  const loadFail = buildSettingsHarness({ fail: ['config-get'] });
+  await loadFail.waitFor(() => loadFail.elements['message'].hidden === false, 'config load failure');
+  assert.equal(loadFail.elements['message'].getAttribute('data-tone'), 'error');
+
+  const tokenFail = buildSettingsHarness({
+    config: { mode: 'http', baseUrl: 'https://example.test/v1' },
+    fail: ['secrets-put'],
+  });
+  await tokenFail.waitFor(() => tokenFail.requests.some((r) => r.type === 'provider-list'), 'token failure init');
+  tokenFail.elements['api-token'].value = 'new-secret-token';
+  await tokenFail.elements['save'].click();
+  assert.equal(tokenFail.elements['message'].getAttribute('data-tone'), 'error');
+  assert.equal(tokenFail.requests.some((r) => r.type === 'config-save'), false);
+  assert.ok(!JSON.stringify(tokenFail.requests).includes('new-secret-token'));
+  assert.equal(tokenFail.fetchCalls.filter((c) => c.url === '/secrets/hermes_api_token').length, 1);
+  assert.ok(!JSON.stringify(tokenFail.fetchCalls.filter((c) => c.url !== '/secrets/hermes_api_token')).includes('new-secret-token'));
+});
+
+test('settings page renders all four host locales without missing strings', async () => {
+  const cases = [['zh-CN', /本机/], ['en', /Local/], ['ja', /ローカル/], ['ko', /로컬/]];
+  for (const [locale, label] of cases) {
+    const h = buildSettingsHarness({ locale });
+    await h.waitFor(() => h.requests.some((r) => r.type === 'provider-list'), locale + ' init');
+    assert.equal(h.context.document.documentElement.lang, locale);
+    assert.match(h.elements['mode'].options[0].textContent, label);
+    for (const id of ['save', 'refresh', 'probe-btn', 'diagnostics-btn', 'sync-now-btn', 'refresh-models-btn', 'clear-history-btn', 'clear-diagnostics-history-btn']) {
+      assert.ok(h.elements[id].textContent.trim().length > 0, locale + ' empty label for ' + id);
+    }
+  }
 });

@@ -70,7 +70,7 @@ Provider full sync and preview:
 - `full`: after `url+models`, if the current `model.default` is no longer in the synced list, select the first available model and sync `providers.<id>.model` as well.
 - The settings page adds a Sync scope selector and a Preview sync button. Preview reports base_url, model add/remove/keep and default-model changes without writing the file; actual sync still runs on plugin start, refresh, settings save and the periodic check.
 - If the Cindy provider has no usable chat models, model list sync is skipped with a warning and existing model configuration is left untouched.
-- The settings page adds a Sync now button that triggers an immediate provider sync, plus a Sync history panel (newest 20 attempts, redacted: no keys or config contents) with a Clear history button.
+- The settings page adds a Sync now button that triggers an immediate provider sync, plus a Sync history panel (newest 20 attempts, stored in `sync-history.json`, redacted: no keys or config contents) with a Clear history button.
 - Before each sync modifies the Hermes profile `config.yaml`, the previous file is saved to the plugin data directory under `backups/<profile>/` (rolling newest 10, mode 0600). The settings page lists backups and lets you restore one after a confirming click; restoring also saves the current config as a new backup first.
 
 ## Compatibility handled by the entry
@@ -80,9 +80,10 @@ Provider full sync and preview:
 - Hermes edit-approval modes are mapped to Cindy permission modes (`default` ↔ `ask`, `acceptEdits` ↔ `workspace_session`).
 - Remote/guest workspace requests are refused because Hermes tools run on the machine Hermes runs on.
 
-The settings page supports `zh-CN`, `en`, `ja` and `ko`, following the Cindy host language from `/app-context` (unknown or failed lookups fall back to English; it never reads the browser or OS language).
+The settings page supports `zh-CN`, `en`, `ja` and `ko`, following the Cindy host language from `/app-context` (unknown or failed lookups fall back to English; it never reads the browser or OS language). The layout uses host theme variables with dark-mode fallbacks and a 480px narrow-screen breakpoint.
 
-Diagnostics center and redacted report:
+## Diagnostics center and redacted report
+
 
 - The settings page provides a Run diagnostics button that uses the current form config (no need to save first) and combines local / SSH / HTTP probing with extra checks:
   - Profile config exists and is readable/writable (local mode)
@@ -96,7 +97,8 @@ Diagnostics center and redacted report:
 - The newest 10 diagnostics runs are kept in the plugin data directory as redacted summaries (`diagnostics-history.json`, mode 0600), shown in a Diagnostics history panel with a Clear history button; each entry can open its redacted report inline and reuse the Copy/Save report buttons.
 - The report is plain text containing plugin version, timestamp, mode, target, checks and error codes. Before output it redacts Bearer tokens, `sk-*` secrets, `api_key` / `token` / `secret` / `password` assignments and credentials embedded in URLs; it never includes the settings Token or private key contents.
 
-Profile discovery and environment probe:
+## Profile discovery and environment probe
+
 
 - The local profile input is now a dropdown populated from `${HERMES_HOME:-~/.hermes}/profiles/*/config.yaml` plus the default root config; an existing configured value is kept as a fallback option.
 - SSH mode adds an SSH remote profile selector that defaults to the remote default profile; running the probe or clicking Probe environment lists the remote profiles.

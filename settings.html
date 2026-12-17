@@ -62,6 +62,24 @@
   .backup-list { margin: 8px 0 0; white-space: pre-wrap; }
   .backup-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
   .backup-row button { height: 26px; padding: 0 12px; font-size: 12px; }
+  .backup-row span { overflow-wrap: anywhere; }
+  .preview { overflow-wrap: anywhere; word-break: break-word; }
+  @media (max-width: 480px) {
+    body { padding: 12px; }
+    .head { align-items: flex-start; flex-wrap: wrap; gap: 6px; }
+    .field input, .field select { max-width: 100%; }
+    .actions { gap: 8px; }
+    .actions button { flex: 1 1 auto; padding: 0 14px; }
+    .backup-row { align-items: flex-start; }
+  }
+  @media (prefers-color-scheme: dark) {
+    body { color: var(--text-primary, #f2f2ef); }
+    .badge { background: var(--surface-chip, #2a2a27); color: var(--text-secondary, #c7c7c2); }
+    .note { color: var(--text-secondary, #c7c7c2); }
+    .field input, .field select, button { color: var(--text-primary, #f2f2ef); border-color: var(--border-default, #3b3b36); }
+    .field input::placeholder { color: var(--text-tertiary, #9a9a94); }
+    .help, .foot { color: var(--text-tertiary, #9a9a94); }
+  }
 </style>
 </head>
 <body>
@@ -180,8 +198,8 @@
   </div>
 
   <div class="actions">
-    <button id="save"></button>
-    <button id="refresh"></button>
+    <button id="save" type="button"></button>
+    <button id="refresh" type="button"></button>
     <button id="sync-now-btn" type="button"></button>
     <button id="probe-btn" type="button"></button>
     <button id="diagnostics-btn" type="button"></button>
@@ -225,7 +243,7 @@
     <p class="help" id="models-help"></p>
     <div class="actions">
       <button id="refresh-models-btn" type="button"></button>
-      <button id="open-models" hidden></button>
+      <button id="open-models" type="button" hidden></button>
     </div>
     <pre class="help mono preview" id="model-list" hidden></pre>
   </div>

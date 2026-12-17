@@ -61,6 +61,7 @@ if (ghost) {
   check(nonEmpty(ghost.description, 300), 'invalid plugin description');
   check(nonEmpty(ghost.whenToUse, 300), 'invalid plugin whenToUse');
   check(typeof ghost.releaseNotes === 'string' && ghost.releaseNotes.trim().length > 0, 'releaseNotes must be a non-empty string');
+  check(typeof ghost.releaseNotes === 'string' && ghost.releaseNotes.trim().startsWith(ghost.version), 'releaseNotes must start with the current version');
   check(ghost.launch === 'resident' || ghost.launch === 'on-demand', 'invalid launch mode');
   check(Array.isArray(ghost.tools) && ghost.tools.length > 0 && ghost.tools.length <= 16, 'tools must contain 1-16 entries');
   const toolNames = [];
@@ -111,12 +112,24 @@ if (ghost) {
       if (binding.hint) check(nonEmpty(localized.hint, 200), rel + '.node.secretBindings.' + binding.key + '.hint invalid');
     }
   }
+  const REQUIRED_DOC_MARKERS = [
+    'hermes_status', 'config.yaml', 'model-cache.json', 'sync-history.json',
+    'diagnostics-history.json', 'backups/<profile>/', '/app-context', 'npm run release-check',
+  ];
   for (const lang of LOCALES) {
     const rel = ghost.readme && ghost.readme[lang];
     const file = rel ? path.join(ROOT, rel) : '';
     let ok = false;
-    try { ok = fs.statSync(file).isFile() && fs.statSync(file).size > 1024 && fs.statSync(file).size <= 128 * 1024; } catch { /* missing */ }
+    let text = '';
+    try {
+      const st = fs.statSync(file);
+      ok = st.isFile() && st.size > 1024 && st.size <= 128 * 1024;
+      if (ok) text = fs.readFileSync(file, 'utf8');
+    } catch { /* missing */ }
     check(ok, 'readme missing or out of bounds: ' + lang);
+    for (const marker of REQUIRED_DOC_MARKERS) {
+      check(text.includes(marker), 'readme ' + lang + ' missing synced marker: ' + marker);
+    }
   }
   const iconRel = ghost.icon || '';
   const iconFile = iconRel ? path.join(ROOT, iconRel) : '';
