@@ -4,8 +4,7 @@
   'use strict';
   var CHANNEL = 'hermes-harness';
   var channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
-  var navLang = (navigator.language || 'en').toLowerCase();
-  var lang = navLang.indexOf('zh') === 0 ? 'zh-CN' : (navLang.indexOf('ja') === 0 ? 'ja' : (navLang.indexOf('ko') === 0 ? 'ko' : 'en'));
+  var lang = 'en';
   var $ = function (id) { return document.getElementById(id); };
   var pending = {};
   var seq = 0;
@@ -1842,8 +1841,23 @@
     }
   });
 
-  applyText();
+  async function loadHostLocale() {
+    try {
+      var res = await fetch('/app-context', { headers: { accept: 'application/json' } });
+      if (!res || !res.ok) return;
+      var data = await res.json();
+      var locale = data && data.context && data.context.locale ? String(data.context.locale)
+        : (data && data.locale ? String(data.locale) : '');
+      if (STR[locale]) {
+        lang = locale;
+        t = STR[lang];
+      }
+    } catch (e) { /* fall back to English */ }
+  }
+
   (async function init() {
+    await loadHostLocale();
+    applyText();
     refreshTokenStatus();
     try {
       var res = await request('config-get', {}, 8000);

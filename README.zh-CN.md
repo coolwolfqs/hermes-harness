@@ -80,7 +80,7 @@ Provider 全量联动与预览：
 - 编辑审批模式双向映射：`default` ↔ `ask`，`acceptEdits` ↔ `workspace_session`。
 - 远程/访客工作区请求会被拒绝，因为 Hermes 的工具运行在 Hermes 所在的机器上。
 
-设置页支持 `zh-CN`、`en`、`ja`、`ko` 四种界面语言，按浏览器语言自动选择。
+设置页支持 `zh-CN`、`en`、`ja`、`ko` 四种界面语言，跟随 Cindy 宿主通过 `/app-context` 提供的语言（未知或读取失败时回退英文，不读取浏览器或系统语言）。
 
 体检中心与脱敏诊断报告：
 

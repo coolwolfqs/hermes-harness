@@ -74,7 +74,8 @@ class FakeElement {
   select() { this.selected = true; }
 }
 
-function buildSettingsHarness() {
+function buildSettingsHarness(options) {
+  const hostLocale = options && options.locale ? options.locale : 'zh-CN';
   const html = fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8');
   const elements = {};
   const tagRe = /<([a-z0-9]+)[^>]*\bid="([^"]+)"[^>]*>/gi;
@@ -256,7 +257,6 @@ function buildSettingsHarness() {
 
   const fetchCalls = [];
   const navigator = {
-    language: 'zh-CN',
     clipboard: { async writeText(text) { copied.push(text); } },
   };
   class FakeBlob {
@@ -272,6 +272,9 @@ function buildSettingsHarness() {
   };
   const fetch = async (url, options) => {
     fetchCalls.push({ url, options: options || {} });
+    if (url === '/app-context') {
+      return { ok: true, status: 200, async json() { return { context: { locale: hostLocale } }; } };
+    }
     if (url === '/secrets' && (!options || !options.method || options.method === 'GET')) {
       return { ok: true, status: 200, async json() { return [{ key: 'hermes_api_token', saved: true, tail: 'abcd' }]; } };
     }
@@ -480,4 +483,18 @@ test('settings page HTTP mode validates plaintext confirmation and saves vault t
   assert.equal(saveReq.config.allowInsecureHttp, true);
   assert.ok(!JSON.stringify(saveReq).includes('vault-secret-token'), 'token must not be sent to config-save');
   assert.equal(elements['api-token'].value, '');
+});
+
+
+test('settings page follows host /app-context locale and falls back to English', async () => {
+  const ja = buildSettingsHarness({ locale: 'ja' });
+  await ja.waitFor(() => ja.requests.some((r) => r.type === 'provider-list'), 'ja init');
+  assert.equal(ja.context.document.documentElement.lang, 'ja');
+  assert.match(ja.elements['mode'].options[0].textContent, /ローカル/);
+  assert.ok(ja.fetchCalls.some((c) => c.url === '/app-context'));
+
+  const fallback = buildSettingsHarness({ locale: 'fr' });
+  await fallback.waitFor(() => fallback.requests.some((r) => r.type === 'provider-list'), 'fallback init');
+  assert.equal(fallback.context.document.documentElement.lang, 'en');
+  assert.match(fallback.elements['mode'].options[0].textContent, /local/i);
 });

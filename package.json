@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node scripts/verify.cjs --tests-only",
     "check": "node scripts/verify.cjs --check-only",
-    "verify": "node scripts/verify.cjs"
+    "verify": "node scripts/verify.cjs && node scripts/release-check.cjs",
+    "release-check": "node scripts/release-check.cjs"
   }
 }

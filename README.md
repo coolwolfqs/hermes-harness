@@ -80,7 +80,7 @@ Provider full sync and preview:
 - Hermes edit-approval modes are mapped to Cindy permission modes (`default` ↔ `ask`, `acceptEdits` ↔ `workspace_session`).
 - Remote/guest workspace requests are refused because Hermes tools run on the machine Hermes runs on.
 
-The settings page supports `zh-CN`, `en`, `ja` and `ko`, selected automatically from the browser language.
+The settings page supports `zh-CN`, `en`, `ja` and `ko`, following the Cindy host language from `/app-context` (unknown or failed lookups fall back to English; it never reads the browser or OS language).
 
 Diagnostics center and redacted report:
 

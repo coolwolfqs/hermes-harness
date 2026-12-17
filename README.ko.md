@@ -80,7 +80,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 - Hermes 편집 승인 모드를 Cindy 권한 모드로 양방향 매핑합니다(`default` ↔ `ask`, `acceptEdits` ↔ `workspace_session`).
 - 원격/게스트 작업 공간 요청은 Hermes 도구가 Hermes가 실행되는 컴퓨터에서 동작하므로 거부됩니다.
 
-설정 페이지는 `zh-CN`, `en`, `ja`, `ko`를 지원하며 브라우저 언어로 자동 선택합니다.
+설정 페이지는 `zh-CN`, `en`, `ja`, `ko`를 지원하며 Cindy 호스트가 `/app-context`로 제공하는 언어를 따릅니다(알 수 없거나 읽기 실패 시 영어로 대체하며 브라우저나 OS 언어는 읽지 않습니다).
 
 ## 진단 센터 및 마스킹된 진단 보고서
 

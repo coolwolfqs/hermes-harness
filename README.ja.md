@@ -80,7 +80,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 - Hermes の編集承認モードを Cindy の権限モードへ双方向マップします（`default` ↔ `ask`、`acceptEdits` ↔ `workspace_session`）。
 - リモート/ゲストワークスペース要求は、Hermes のツールが Hermes の動作マシン上で実行されるため拒否されます。
 
-設定ページは `zh-CN`、`en`、`ja`、`ko` に対応し、ブラウザ言語から自動選択します。
+設定ページは `zh-CN`、`en`、`ja`、`ko` に対応し、Cindy ホストが `/app-context` で提供する言語に従います（未知または取得失敗時は英語へフォールバックし、ブラウザや OS の言語は読みません）。
 
 ## 診断センターとマスク済み診断レポート
 
