@@ -1,0 +1,109 @@
+# Hermes Harness
+
+Run Hermes Agent as a Cindy execution engine (ACP). The plugin can run Hermes on this computer with an isolated profile, over SSH on another node, or through a remote Hermes HTTP API Server (LAN address or public domain) using `baseUrl + API Token`.
+
+## Setup
+
+1. Install Hermes CLI and sign in / configure a profile.
+   - Local mode default: profile `cindy`, located at `~/.hermes/profiles/cindy`.
+   - Configure the model provider in the Hermes profile itself (`config.yaml` + `.env`).
+2. Install or update this plugin in Cindy and open its settings in **Plugins → Hermes Harness**.
+3. Choose the run mode and save:
+   - **Local**: runs `hermes -p <profile> acp` on this computer; task files and commands therefore touch the real project directory.
+   - **SSH**: runs `hermes acp` on the configured node through `ssh user@host`, with optional port, identity file, ProxyJump, remote `hermes` command path and whitelisted extra SSH options. The session working directory is rewritten to the configured remote directory; when empty, the plugin first resolves the remote `$HOME` over SSH and uses it. Cindy MCP servers are omitted because the node cannot reach local stdio tools.
+   - **HTTP API**: connects to a Hermes API Server by `baseUrl` + API Token (for example `https://m.7mars.com`; a LAN address such as `http://10.1.1.55:8642` also works but requires an explicit plaintext-HTTP risk confirmation in the settings page). The ACP entry translates `session/new`, `session/prompt`, tool events and `session/request_permission` to Hermes HTTP API endpoints (`/api/sessions`, `/chat/stream`, `/v1/runs/{id}/approval`). Model choices and reasoning effort come from `/api/model/options`; text + inline image prompts are supported. The token is stored in Cindy's secret vault under `hermes_api_token` and held only by the plugin Node worker's memory; settings files and the ACP entry never see it. The entry reaches the remote server through a local loopback bridge in the worker.
+
+## Settings
+
+Settings are stored in the platform user data directory (macOS `~/Library/Application Support/cindy-hermes/settings.json`, Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` or `~/.local/share/cindy-hermes/settings.json`, Windows `%APPDATA%\cindy-hermes\settings.json`; mode 0600, no secrets). Path overrides: `HERMES_HARNESS_SETTINGS` for the settings file, `HERMES_HARNESS_RUNTIME` for the runtime bridge file, `HERMES_HARNESS_DATA_DIR` for the plugin data directory, and `HERMES_HOME` for the Hermes root (default `~/.hermes`). An existing legacy `~/.local/share/cindy-hermes/settings.json` continues to be used when the platform path does not exist yet.
+
+| Field | Default | Notes |
+|---|---|---|
+| `mode` | `local` | `local`, `ssh`, or `http` |
+| `profile` | `cindy` | Profile for local mode; `default` uses Hermes' default profile (no `-p` flag) |
+| `hermesPath` | empty | Optional absolute path to the `hermes` executable; checked with `hermes --version` before saving |
+| `cindyProviderId` | `newapi` | Cindy provider ID to sync into the Hermes profile |
+| `syncScope` | `url` | Sync scope: `url` only; `url+models` also syncs the chat model list; `full` also reconciles the default model |
+| `sshHost` | empty | SSH target for SSH mode (`user@host`); required in SSH mode |
+| `sshCwd` | empty | Session working directory on the remote node (absolute path); empty resolves the remote `$HOME` over SSH |
+| `sshPort` | empty | SSH port (1–65535); empty uses the default port or ssh config |
+| `sshIdentityFile` | empty | Local private key path, absolute or starting with `~/` |
+| `sshProxyJump` | empty | Bastion as `user@host` or `user@host:port`, passed to `ssh -J` |
+| `sshHermesPath` | empty | Remote `hermes` command name or path; defaults to `hermes` |
+| `sshExtraArgs` | empty | Whitelisted extra SSH arguments: `-4/-6/-C/-q/-v` and restricted `-o Key=Value` (e.g. `ConnectTimeout=10`) |
+| `sshProfile` | empty | SSH remote profile; empty or `default` uses the remote default profile |
+| `baseUrl` | empty | Hermes API Server root URL for HTTP API mode (prefer `https://`; optional path prefix) |
+| `allowInsecureHttp` | `false` | Required explicit confirmation before using a plaintext `http://` URL with the API Token |
+
+Legacy environment variables (`HERMES_MODE`, `HERMES_PROFILE`, `HERMES_ACP_HOST`, `HERMES_REMOTE_CWD`, `HERMES_BINARY`, `HERMES_BASE_URL`) still work as fallbacks when the saved settings file does not exist. Saved settings take precedence. The HTTP API token is never stored in the settings file; enter it on the plugin settings page (saved to Cindy's secret vault).
+
+The `hermes_status` tool re-checks availability and ACP dependencies and reports engine state and permission modes to Cindy. Its `sync` result includes structured diagnostics: `status` (`ok` / `error`), `ok`, `lastAttemptAt`, `lastSuccessAt`, `failureCount`, `lastError`, `nextCheckAt`, `providerId`, `baseUrl` and `error`; the settings page also shows the latest sync result. Local and SSH model lists are discovered by the worker through a short-lived Hermes ACP session: it reads the model inventory returned by `session/new` (cached for about 5 minutes locally; SSH first resolves the remote `$HOME`). The plugin never reads profile `.env` credentials. HTTP API mode reads `/api/model/options` through the worker bridge only after the user configures `baseUrl` + Token, and checks `/health` + `/v1/capabilities` with the bearer token. Plaintext `http://` URLs are refused unless the user explicitly confirms the risk in the settings page.
+
+The logic page serializes provider sync, bridge configuration and status publishing, so startup, settings saves, status tool calls and periodic checks cannot overwrite each other. Periodic sync uses a jittered 60-second interval and exponential backoff on failures (capped at 30 minutes), resetting after a success. HTTP mode applies timeouts to session creation, model catalog, approvals and cancellation requests, with separate connect and idle timeouts for SSE streams; cancelling a session aborts the SSE stream and best-effort calls `/v1/runs/{id}/stop`, while approval prompts time out and default to deny.
+
+## Remote invocation (same-account)
+
+When the plugin runs in local Hermes mode it advertises `remoteWorkspace: true`, so Cindy can offer the engine on this computer to your other computers (the **Allow remote invocation** switch in the plugin settings is owned by Cindy and defaults to off).
+
+For a remote task the entry receives `--cindy-remote-workspace` and launches Hermes with a throwaway profile under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*`:
+
+- `platform_toolsets.acp` is forced to `[]`, personal `plugins` / `mcp_servers` / `hooks` configuration is removed, and the process cwd is an empty sandbox directory.
+- Only the HTTP MCP servers Cindy passes in `session/new` (for example `cindy_exec`, `cindy_helper`) are available as tools; non-MCP tool calls are blocked and fail the task closed.
+- `.env` / auth credentials and model cache files are symlinked read-only into the throwaway profile; the temporary profile and its bootstrap record are removed on exit.
+- Guest sharing (`--cindy-guest-workspace`) and remote invocation while the plugin is in SSH/HTTP mode are not supported yet and exit closed.
+
+## Cindy provider sync
+
+When the plugin is resident it periodically reads the configured Cindy provider (default `newapi`) from Cindy's local custom_providers table (read-only) with the provider's `baseUrl` as the source of truth, then updates `model.base_url` (when the profile uses that provider) and `providers.<id>.base_url` in the Hermes profile `config.yaml`. Sync runs on plugin start, model-picker refresh, settings save and every 60 seconds while the plugin is enabled. Only the URL is synced; API keys stay in the Hermes profile's own `.env`.
+
+Sync hardening: the worker checks for the `custom_providers` table and `runtimes` column before reading and reports distinct errors such as `cindy-db-not-found`, `cindy-schema-unsupported` and `provider-base-url-invalid`; SQLite is opened read-only with `busy_timeout`. YAML writes handle quoted scalars, inline comments and CRLF while preserving line-ending style, file permissions and concurrent-modification retries; failures return `config-busy` / `config-write-failed` without corrupting the original file.
+
+Provider full sync and preview:
+
+- `url`: sync only the provider/model `base_url`, matching previous behavior.
+- `url+models`: additionally sync usable chat models from Cindy provider `runtimes` into `providers.<id>.models`, filtering embedding/decision-style non-chat models; existing metadata such as context windows is preserved for models still present, new models get an empty mapping, and models removed from Cindy are removed.
+- `full`: after `url+models`, if the current `model.default` is no longer in the synced list, select the first available model and sync `providers.<id>.model` as well.
+- The settings page adds a Sync scope selector and a Preview sync button. Preview reports base_url, model add/remove/keep and default-model changes without writing the file; actual sync still runs on plugin start, refresh, settings save and the periodic check.
+- If the Cindy provider has no usable chat models, model list sync is skipped with a warning and existing model configuration is left untouched.
+
+## Compatibility handled by the entry
+
+- Hermes rejects `session/new` with more than 16 MCP servers; the entry deduplicates servers by name, keeps Cindy's core services first and logs dropped names to stderr.
+- Hermes supports HTTP MCP but does not advertise it in `initialize`; the entry adds the declaration so Cindy's tool bridge works (including Orca Workers).
+- Hermes edit-approval modes are mapped to Cindy permission modes (`default` ↔ `ask`, `acceptEdits` ↔ `workspace_session`).
+- Remote/guest workspace requests are refused because Hermes tools run on the machine Hermes runs on.
+
+The settings page supports `zh-CN`, `en`, `ja` and `ko`, selected automatically from the browser language.
+
+Diagnostics center and redacted report:
+
+- The settings page provides a Run diagnostics button that uses the current form config (no need to save first) and combines local / SSH / HTTP probing with extra checks:
+  - Profile config exists and is readable/writable (local mode)
+  - Cindy provider database is readable, schema-compatible, with base_url and chat model count
+  - Provider sync preview succeeds and reports the current scope
+  - Model discovery count (local/SSH through ACP, HTTP through `/api/model/options`)
+  - MCP policy note (session servers deduplicated and capped at 16)
+  - `remoteWorkspace` support
+- Results are shown as `[OK]` / `[FAIL]` with a Copy diagnostic report button.
+- The report is plain text containing plugin version, timestamp, mode, target, checks and error codes. Before output it redacts Bearer tokens, `sk-*` secrets, `api_key` / `token` / `secret` / `password` assignments and credentials embedded in URLs; it never includes the settings Token or private key contents.
+
+Profile discovery and environment probe:
+
+- The local profile input is now a dropdown populated from `${HERMES_HOME:-~/.hermes}/profiles/*/config.yaml` plus the default root config; an existing configured value is kept as a fallback option.
+- SSH mode adds an SSH remote profile selector that defaults to the remote default profile; running the probe or clicking Probe environment lists the remote profiles.
+- The Probe environment button works in all three modes:
+  - Local: checks profile config, Hermes version and `acp --check`, and reports whether remote workspace is supported.
+  - SSH: runs one SSH command to collect remote `$HOME`, Hermes path/version, remote profile list, whether the selected profile exists, and `acp --check`.
+  - HTTP API: checks the base URL and Token (using the Token already saved in Cindy's vault), `/health` version, `/v1/capabilities` features/runtime, `/api/model/options` model catalog, and reports that remote workspace is not supported in HTTP mode with the reason.
+
+## Development
+
+Path resolution lives in `node/paths.cjs` and covers macOS / Linux XDG / Windows plus environment overrides. Compatibility smoke tests live in `test/compatibility.test.cjs`.
+
+```bash
+npm run check    # syntax-check all sources
+npm test         # run all tests
+npm run verify   # syntax checks + all tests
+```
+
+Troubleshooting logs: `${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` and Cindy's plugin/task logs. In SSH mode, run `hermes_status` first to verify the Hermes version and `acp --check`; extra SSH arguments outside the whitelist are rejected on save.

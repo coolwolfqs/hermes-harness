@@ -1,0 +1,308 @@
+// Publish the Hermes engine's availability, modes and model list to Cindy.
+// The logic page also relays configuration between the settings page and the Node worker,
+// which stores it in a shared JSON file read by the standalone ACP entry.
+let lastPublish = 0;
+let syncInFlight = null;
+let syncQueuedForce = null;
+let bridgeInFlight = null;
+let bridgeQueuedForce = null;
+let publishInFlight = null;
+let publishQueuedForce = null;
+let syncTimer = null;
+let lifecycleStopped = false;
+
+const syncState = {
+  lastAttemptAt: null,
+  lastSuccessAt: null,
+  failureCount: 0,
+  lastError: null,
+  nextCheckAt: null,
+  lastResult: null,
+};
+
+function parseHostResult(res) {
+  let data = res;
+  if (res && Array.isArray(res.content)) {
+    const text = res.content.find((c) => c && c.type === 'text' && typeof c.text === 'string');
+    if (text) {
+      try { data = JSON.parse(text.text); } catch { data = text.text; }
+    }
+  }
+  return data;
+}
+
+function syncErrorMessage(result) {
+  if (!result) return 'empty-result';
+  return String(result.error || result.message || 'sync-failed').slice(0, 200);
+}
+
+function syncView(result) {
+  const out = Object.assign({}, result || {});
+  out.ok = !!(result && result.ok);
+  out.status = out.ok ? 'ok' : 'error';
+  out.lastAttemptAt = syncState.lastAttemptAt;
+  out.lastSuccessAt = syncState.lastSuccessAt;
+  out.failureCount = syncState.failureCount;
+  out.lastError = syncState.lastError;
+  out.nextCheckAt = syncState.nextCheckAt;
+  if (!out.ok && !out.error) out.error = syncState.lastError || 'sync-failed';
+  return out;
+}
+
+async function performSync() {
+  syncState.lastAttemptAt = Date.now();
+  let result;
+  try {
+    const res = await cindy.node.request({ method: 'syncFromCindy', params: {} });
+    if (!res || !res.ok) result = { ok: false, error: 'worker-failed', message: res && res.message };
+    else result = res.result || { ok: false, error: 'empty-result' };
+  } catch (e) {
+    result = { ok: false, error: 'sync-failed', message: String((e && e.message) || e) };
+  }
+  if (result && result.ok) {
+    syncState.lastSuccessAt = Date.now();
+    syncState.failureCount = 0;
+    syncState.lastError = null;
+  } else {
+    syncState.failureCount += 1;
+    syncState.lastError = syncErrorMessage(result);
+  }
+  syncState.lastResult = result;
+  return syncView(result);
+}
+
+// Sync the non-secret provider endpoint from Cindy's provider configuration into
+// the Hermes profile config (base_url only). The Node worker reads Cindy's local
+// custom_providers table read-only and updates the Hermes profile config.yaml;
+// Hermes keeps its own .env credentials.
+function syncProviderFromCindy(force) {
+  if (syncInFlight) {
+    if (force && !syncQueuedForce) {
+      const first = syncInFlight;
+      syncQueuedForce = first.catch(() => {}).then(() => {
+        syncQueuedForce = null;
+        return syncProviderFromCindy(true);
+      });
+    }
+    return syncQueuedForce || syncInFlight;
+  }
+  const run = performSync().finally(() => {
+    if (syncInFlight === run) syncInFlight = null;
+    if (!lifecycleStopped) scheduleNextSync();
+  });
+  syncInFlight = run;
+  return run;
+}
+
+function syncBridge(force) {
+  if (bridgeInFlight) {
+    if (force && !bridgeQueuedForce) {
+      const first = bridgeInFlight;
+      bridgeQueuedForce = first.catch(() => {}).then(() => {
+        bridgeQueuedForce = null;
+        return syncBridge(true);
+      });
+    }
+    return bridgeQueuedForce || bridgeInFlight;
+  }
+  const run = (async () => {
+    try {
+      return await cindy.node.request({ method: 'http/configure', params: {}, timeoutMs: 20000 });
+    } catch (e) {
+      return { ok: false, message: String((e && e.message) || e) };
+    }
+  })().finally(() => {
+    if (bridgeInFlight === run) bridgeInFlight = null;
+  });
+  bridgeInFlight = run;
+  return run;
+}
+
+function publishHarness(force) {
+  if (publishInFlight) {
+    if (force && !publishQueuedForce) {
+      const first = publishInFlight;
+      publishQueuedForce = first.catch(() => {}).then(() => {
+        publishQueuedForce = null;
+        return publishHarness(true);
+      });
+    }
+    return publishQueuedForce || publishInFlight;
+  }
+  const run = doPublish(force).finally(() => {
+    if (publishInFlight === run) publishInFlight = null;
+  });
+  publishInFlight = run;
+  return run;
+}
+
+async function doPublish(force) {
+  if (!force && Date.now() - lastPublish < 10 * 60 * 1000) return { skipped: true };
+  lastPublish = Date.now();
+  const providerSync = await syncProviderFromCindy(false);
+  await syncBridge(false);
+  const entry = { id: 'hermes' };
+  const status = await cindy.node.request({ method: 'status', params: {} });
+  const st = status.ok ? status.result : { ok: false, error: status.message };
+  if (!st || !st.ok) {
+    Object.assign(entry, { available: false, reason: 'hermes-unavailable', message: String((st && st.error) || 'hermes check failed').slice(0, 200) });
+  } else {
+    entry.available = true;
+    if (st.mode === 'local') entry.remoteWorkspace = true;
+    entry.modes = st.mode === 'http' ? ['default'] : ['default', 'acceptEdits'];
+    entry.defaultMode = 'default';
+    const v = /v(\d+\.\d+\.\d+)/.exec(st.output || '');
+    if (v) entry.version = v[1];
+    const models = await cindy.node.request({ method: 'models', params: {} });
+    if (models.ok && Array.isArray(models.result) && models.result.length) entry.models = models.result;
+  }
+  const res = await fetch('/harnesses', { method: 'PUT', body: JSON.stringify({ harnesses: [entry] }) });
+  const out = {
+    http: res.status,
+    available: entry.available,
+    models: entry.models ? entry.models.length : 0,
+    error: res.ok ? undefined : await res.text(),
+    sync: providerSync,
+  };
+  if (!entry.available && entry.message) out.message = entry.message;
+  return out;
+}
+
+function syncDelayMs() {
+  if (!syncState.failureCount) return 60 * 1000;
+  return Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, Math.min(syncState.failureCount, 5)));
+}
+
+function scheduleNextSync(delayOverride) {
+  if (lifecycleStopped || typeof window === 'undefined' || typeof setTimeout !== 'function') return;
+  if (!cindy || !cindy.node) return;
+  if (syncTimer !== null && typeof clearTimeout === 'function') clearTimeout(syncTimer);
+  const base = typeof delayOverride === 'number' ? delayOverride : syncDelayMs();
+  const delay = Math.max(1000, Math.round(base * (0.85 + Math.random() * 0.3)));
+  syncState.nextCheckAt = Date.now() + delay;
+  syncTimer = setTimeout(async () => {
+    syncTimer = null;
+    if (lifecycleStopped) return;
+    await syncProviderFromCindy(false).catch(() => {});
+  }, delay);
+}
+
+function stopLifecycle() {
+  if (lifecycleStopped) return;
+  lifecycleStopped = true;
+  if (syncTimer !== null && typeof clearTimeout === 'function') clearTimeout(syncTimer);
+  syncTimer = null;
+  try { if (channel && typeof channel.close === 'function') channel.close(); } catch { /* ignore */ }
+}
+
+publishHarness(true).catch((e) => console.error('publish failed', e));
+
+cindy.onHostMessage(async function (msg) {
+  if (msg.type === 'harnesses-refresh-requested') {
+    syncProviderFromCindy(false).catch(() => {}).then(() => publishHarness(true)).catch(() => {});
+    return;
+  }
+  if (msg.type !== 'tool-call' || msg.tool !== 'hermes_status') return;
+  const providerSync = await syncProviderFromCindy(true);
+  await syncBridge(true);
+  const r = await cindy.node.request({ method: 'status', params: {} });
+  let publish;
+  try { publish = await publishHarness(true); } catch (e) { publish = { error: String(e) }; }
+  await cindy.send(r.ok
+    ? { type: 'tool-result', callId: msg.callId, ok: true, result: Object.assign({}, r.result, { publish, sync: providerSync }) }
+    : { type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'NODE_REQUEST_FAILED', message: r.message });
+});
+
+// Settings page <-> logic page protocol over the plugin's BroadcastChannel.
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hermes-harness') : null;
+if (channel) {
+  channel.onmessage = async (event) => {
+    const msg = event && event.data;
+    if (!msg || typeof msg !== 'object' || typeof msg.reqId !== 'string') return;
+    try {
+      if (msg.type === 'config-get') {
+        const r = await cindy.node.request({ method: 'getConfig', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'config-result', reqId: msg.reqId, ok: true, config: r.result }
+          : { type: 'config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'config-save') {
+        const r = await cindy.node.request({ method: 'setConfig', params: msg.config || {} });
+        if (!r.ok) {
+          channel.postMessage({ type: 'config-save-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+          return;
+        }
+        const saved = r.result || {};
+        if (!saved.ok) {
+          channel.postMessage({ type: 'config-save-result', reqId: msg.reqId, ok: false, error: saved.error || 'invalid-config' });
+          return;
+        }
+        const providerSync = await syncProviderFromCindy(true);
+        await syncBridge(true);
+        let publish;
+        try { publish = await publishHarness(true); } catch (e) { publish = { error: String(e) }; }
+        channel.postMessage({ type: 'config-save-result', reqId: msg.reqId, ok: true, config: saved.config, publish, sync: providerSync });
+        return;
+      }
+      if (msg.type === 'profile-list') {
+        const r = await cindy.node.request({ method: 'listProfiles', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'profile-list-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'profile-list-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'run-diagnostics') {
+        const r = await cindy.node.request({ method: 'runDiagnostics', params: { config: msg.config || {} }, timeoutMs: 45000 });
+        channel.postMessage(r.ok
+          ? { type: 'run-diagnostics-result', reqId: msg.reqId, ok: true, diagnostics: r.result }
+          : { type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'env-probe') {
+        const r = await cindy.node.request({ method: 'probeEnvironment', params: { config: msg.config || {} }, timeoutMs: 30000 });
+        channel.postMessage(r.ok
+          ? { type: 'env-probe-result', reqId: msg.reqId, ok: true, probe: r.result }
+          : { type: 'env-probe-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'sync-preview') {
+        const params = {};
+        if (typeof msg.providerId === 'string' && msg.providerId.trim()) params.providerId = msg.providerId.trim();
+        if (typeof msg.syncScope === 'string' && msg.syncScope.trim()) params.syncScope = msg.syncScope.trim();
+        const r = await cindy.node.request({ method: 'syncPreview', params });
+        if (!r.ok) {
+          channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        } else if (r.result && r.result.ok === false) {
+          channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: r.result.error || 'sync-preview-failed' });
+        } else {
+          channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: true, preview: r.result });
+        }
+        return;
+      }
+      if (msg.type === 'status-refresh') {
+        const publish = await publishHarness(true);
+        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish });
+      }
+    } catch (e) {
+      if (msg.type === 'config-get' || msg.type === 'config-save') {
+        channel.postMessage({ type: msg.type === 'config-get' ? 'config-result' : 'config-save-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'status-refresh') {
+        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'sync-preview') {
+        channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'profile-list') {
+        channel.postMessage({ type: 'profile-list-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'env-probe') {
+        channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'run-diagnostics') {
+        channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      }
+    }
+  };
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', stopLifecycle);
+  window.addEventListener('beforeunload', stopLifecycle);
+}

@@ -1,0 +1,109 @@
+# Hermes Harness
+
+Hermes Agent を Cindy の実行エンジン（ACP）として動かします。このプラグインは、このコンピューター上の独立したプロファイルで Hermes を実行するか、SSH で別ノード上で実行するか、`baseUrl + API Token` で LAN または公開ドメインの Hermes HTTP API Server に接続できます。
+
+## セットアップ
+
+1. Hermes CLI をインストールし、ログインまたはプロファイルを設定します。
+   - ローカルモードの既定プロファイルは `cindy` で、場所は `~/.hermes/profiles/cindy` です。
+   - モデルプロバイダーは Hermes プロファイル自身の `config.yaml` と `.env` で設定します。
+2. Cindy でこのプラグインをインストールまたは更新し、**プラグイン → Hermes Harness** の設定を開きます。
+3. 実行モードを選んで保存します。
+   - **ローカル**: このコンピューターで `hermes -p <profile> acp` を実行します。ファイル操作やコマンドは実際のプロジェクトディレクトリに作用します。`profile` を `default` にすると `-p` を付けず Hermes のデフォルトプロファイルを使用します。
+   - **SSH**: `ssh user@host` で設定ノード上の `hermes acp` を実行します。ポート、秘密鍵、ProxyJump、リモートの `hermes` パス、ホワイトリスト済みの追加 SSH オプションに対応します。セッション作業ディレクトリは設定したリモートディレクトリに書き換えられ、空欄の場合は SSH でリモートの `$HOME` を取得して使用します。Cindy の MCP サーバーはノードからローカル stdio ツールに届かないため省略されます。
+   - **HTTP API**: `baseUrl` + API Token で Hermes API Server に接続します（例: `https://m.7mars.com`。LAN では `http://10.1.1.55:8642` も使えますが、設定ページで平文 HTTP のリスク確認が必要です）。ACP エントリは `session/new`、`session/prompt`、ツールイベント、`session/request_permission` を `/api/sessions`、`/chat/stream`、`/v1/runs/{id}/approval` に変換します。モデル選択と推論レベルは `/api/model/options` から取得し、テキストとインライン画像のプロンプトに対応します。Token は Cindy のシークレット保管庫 `hermes_api_token` に保存され、プラグイン Node worker のメモリ内だけで保持されます。設定ファイルや ACP エントリには渡されず、worker のローカルループバックブリッジ経由でサーバーにアクセスします。
+
+## 設定
+
+設定はプラットフォームのユーザーデータディレクトリに保存されます（macOS `~/Library/Application Support/cindy-hermes/settings.json`、Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` または `~/.local/share/cindy-hermes/settings.json`、Windows `%APPDATA%\cindy-hermes\settings.json`。権限 0600、シークレットなし）。パス上書き: `HERMES_HARNESS_SETTINGS`（設定ファイル）、`HERMES_HARNESS_RUNTIME`（ランタイムブリッジファイル）、`HERMES_HARNESS_DATA_DIR`（プラグインデータディレクトリ）、`HERMES_HOME`（Hermes ルート、既定 `~/.hermes`）。プラットフォームパスがまだ存在しない場合は旧 `~/.local/share/cindy-hermes/settings.json` も継続利用します。
+
+| フィールド | 既定値 | 説明 |
+|---|---|---|
+| `mode` | `local` | `local` / `ssh` / `http` |
+| `profile` | `cindy` | ローカルモードのプロファイル。`default` は Hermes デフォルトプロファイル（`-p` なし） |
+| `hermesPath` | 空 | `hermes` 実行ファイルの絶対パス（任意）。保存前に `hermes --version` で確認 |
+| `cindyProviderId` | `newapi` | Hermes プロファイルへ同期する Cindy プロバイダー ID |
+| `syncScope` | `url` | 同期範囲: `url` は URL のみ、`url+models` はチャットモデル一覧も同期、`full` は既定モデルも補正 |
+| `sshHost` | 空 | SSH ターゲット（`user@host`）。SSH モードでは必須 |
+| `sshCwd` | 空 | リモートのセッション作業ディレクトリ（絶対パス）。空なら SSH でリモート `$HOME` を解決 |
+| `sshPort` | 空 | SSH ポート（1–65535）。空なら既定ポートまたは ssh 設定を使用 |
+| `sshIdentityFile` | 空 | ローカル秘密鍵パス。絶対パスまたは `~/` で始まるパス |
+| `sshProxyJump` | 空 | 踏み台 `user@host` または `user@host:port`（`ssh -J`） |
+| `sshHermesPath` | 空 | リモートの `hermes` コマンド名またはパス。既定は `hermes` |
+| `sshExtraArgs` | 空 | ホワイトリスト済み追加 SSH 引数: `-4/-6/-C/-q/-v` と限定された `-o Key=Value`（例 `ConnectTimeout=10`） |
+| `sshProfile` | 空 | SSH リモートプロファイル。空または `default` はリモート既定プロファイル |
+| `baseUrl` | 空 | HTTP API モードの Hermes API Server ルート URL（通常 `https://`、パス接頭辞可） |
+| `allowInsecureHttp` | `false` | 平文 `http://` URL で API Token を送る前に必要な明示的なリスク確認 |
+
+保存設定がない場合、旧環境変数（`HERMES_MODE`、`HERMES_PROFILE`、`HERMES_ACP_HOST`、`HERMES_REMOTE_CWD`、`HERMES_BINARY`、`HERMES_BASE_URL`）もフォールバックとして使えます。保存設定が優先されます。HTTP API Token は設定ファイルに保存されず、設定ページで入力して Cindy のシークレット保管庫に保存します。
+
+`hermes_status` ツールは利用可否と ACP 依存関係を再確認し、エンジン状態と権限モードを Cindy に報告します。`sync` には `status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl`、`error` などの構造化診断が含まれ、設定ページにも最新の同期結果が表示されます。ローカルと SSH のモデル一覧は worker が短命な Hermes ACP セッションを起動し、`session/new` が返すモデル一覧を読み取ります（約 5 分キャッシュ、SSH は先にリモート `$HOME` を解決）。プラグインはプロファイルの `.env` 認証情報を読みません。HTTP API モードでは `baseUrl` + Token 設定後に worker ブリッジ経由で `/api/model/options` を読み、Bearer Token で `/health` と `/v1/capabilities` を確認します。平文 `http://` は設定ページで明示的に確認しない限り拒否されます。
+
+ロジックページはプロバイダー同期、ブリッジ設定、状態公開を直列化し、起動・設定保存・状態ツール・定期確認が互いに上書きしないようにします。定期同期は 60 秒ベースのジッター付き間隔で、失敗時は指数バックオフ（最大 30 分）、成功後にリセットされます。HTTP モードはセッション作成、モデルカタログ、承認、キャンセル要求にタイムアウトを設け、SSE ストリームには接続とアイドルのタイムアウトを設けます。セッションキャンセル時は SSE を中断し、ベストエフォートで `/v1/runs/{id}/stop` を呼び出します。承認プロンプトはタイムアウトすると既定で拒否されます。
+
+## リモート呼び出し（同一アカウント）
+
+プラグインがローカル Hermes モードで動いている場合、`remoteWorkspace: true` を宣言し、Cindy がこのコンピューターのエンジンを同じアカウントの他のコンピューターに提供できるようにします（プラグイン設定の「リモート呼び出しを許可」は Cindy 側が管理し、既定はオフ）。
+
+リモートタスクではエントリが `--cindy-remote-workspace` を受け取り、`${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` の使い捨てプロファイルで Hermes を起動します:
+
+- `platform_toolsets.acp` を `[]` に強制し、個人の `plugins` / `mcp_servers` / `hooks` 設定を削除し、空のサンドボックスディレクトリで実行します。
+- Cindy が `session/new` で渡す HTTP MCP サーバー（例 `cindy_exec`、`cindy_helper`）のみ利用可能で、非 MCP ツール呼び出しはブロックしてタスクをフェイルクローズします。
+- `.env` / 認証情報 / モデルキャッシュを読み取り専用シンボリックリンクで使い捨てプロファイルに共有し、終了時に一時プロファイルと bootstrap 記録を削除します。
+- ゲスト共有（`--cindy-guest-workspace`）と SSH/HTTP モードでのリモート呼び出しはまだ非対応で、フェイルクローズで終了します。
+
+## Cindy プロバイダー同期
+
+プラグイン常駐中は、Cindy ローカル `custom_providers` テーブル（読み取り専用）から設定プロバイダー（既定 `newapi`）を取得し、`baseUrl` を正として Hermes プロファイル `config.yaml` の `model.base_url`（プロファイルがそのプロバイダーを使う場合）と `providers.<id>.base_url` を更新します。同期はプラグイン起動、モデルピッカー更新、設定保存、有効期間中 60 秒ごとに実行されます。URL のみ同期し、API キーは Hermes プロファイル自身の `.env` に残します。
+
+同期の堅牢化: worker は読み取り前に `custom_providers` テーブルと `runtimes` 列を確認し、`cindy-db-not-found`、`cindy-schema-unsupported`、`provider-base-url-invalid` などのエラーを区別します。SQLite は読み取り専用で開き `busy_timeout` を設定します。YAML 書き戻しは引用符付きスカラー、末尾コメント、CRLF に対応し、改行スタイル、ファイル権限、同時変更のリトライを保持します。失敗時は `config-busy` / `config-write-failed` を返し、元ファイルを壊しません。
+
+プロバイダー完全連携とプレビュー:
+
+- `url`: プロバイダー / モデルの `base_url` のみ同期（従来動作）。
+- `url+models`: Cindy プロバイダー `runtimes` の利用可能なチャットモデルを `providers.<id>.models` に同期。埋め込み・判定系の非チャットモデルは除外。残存モデルの `context_window` などの既存設定は保持し、新規モデルは空マッピング、Cindy から削除されたモデルは削除します。
+- `full`: `url+models` の後、現在の `model.default` が同期後に存在しない場合は最初の利用可能なモデルを選び、`providers.<id>.model` も同期します。
+- 設定ページに同期範囲セレクターと「同期プレビュー」ボタンがあります。プレビューはファイルを書かずに base_url、モデルの追加/削除/維持、既定モデル変更を表示します。実際の同期は従来通り起動、更新、設定保存、定期確認で実行されます。
+- Cindy プロバイダーに利用可能なチャットモデルがない場合、警告を出してモデル一覧同期をスキップし、既存モデル設定は変更しません。
+
+## エントリが処理する互換性
+
+- Hermes の `session/new` は MCP サーバーを最大 16 個までしか受け付けません。エントリは名前で重複排除し、Cindy のコアサービスを優先して保持し、削除した名前を stderr に記録します。
+- Hermes は HTTP MCP に対応していますが `initialize` で宣言しません。エントリが宣言を補うため、Cindy のツールブリッジと Orca Worker が動作します。
+- Hermes の編集承認モードを Cindy の権限モードへ双方向マップします（`default` ↔ `ask`、`acceptEdits` ↔ `workspace_session`）。
+- リモート/ゲストワークスペース要求は、Hermes のツールが Hermes の動作マシン上で実行されるため拒否されます。
+
+設定ページは `zh-CN`、`en`、`ja`、`ko` に対応し、ブラウザ言語から自動選択します。
+
+## 診断センターとマスク済み診断レポート
+
+- 設定ページの「診断を実行」ボタンは現在のフォーム設定を使い（保存前でも可）、ローカル / SSH / HTTP の確認と追加チェックをまとめて実行します:
+  - プロファイル設定が存在し読み書き可能か（ローカルモード）
+  - Cindy プロバイダー DB が読め、スキーマ互換で、base_url とチャットモデル数が取得できるか
+  - プロバイダー同期プレビューが成功し、現在の範囲を報告できるか
+  - モデル検出数（ローカル / SSH は ACP、HTTP は `/api/model/options`）
+  - MCP ポリシー（セッションサーバーの重複排除と最大 16 件）
+  - `remoteWorkspace` の対応状況
+- 結果は `[OK]` / `[FAIL]` で表示され、「診断レポートをコピー」ボタンがあります。
+- レポートはプレーンテキストで、プラグインバージョン、生成時刻、モード、ターゲット、チェック項目、エラーコードを含みます。出力前に Bearer Token、`sk-*` 形式のシークレット、`api_key` / `token` / `secret` / `password` の代入、URL 内埋め込み認証情報をマスクし、設定 Token や秘密鍵の内容は含めません。
+
+## プロファイル自動検出と環境確認
+
+- ローカルプロファイル入力は `${HERMES_HOME:-~/.hermes}/profiles/*/config.yaml` と既定ルート設定から取得したドロップダウンに変わりました。既存の設定値もフォールバック項目として保持します。
+- SSH モードにはリモートプロファイルセレクターがあり、既定はリモートのデフォルトプロファイルです。確認実行または「環境を確認」をクリックするとリモートプロファイルが一覧表示されます。
+- 「環境を確認」ボタンは 3 モードすべてで動作します:
+  - ローカル: プロファイル設定、Hermes バージョン、`acp --check`、リモートワークスペース対応を確認します。
+  - SSH: 1 回の SSH コマンドでリモート `$HOME`、Hermes パス/バージョン、リモートプロファイル一覧、選択プロファイルの存在、`acp --check` を収集します。
+  - HTTP API: `baseUrl` と Token（Cindy 保管庫に保存済みの Token を使用）、`/health` バージョン、`/v1/capabilities` の機能/ランタイム、`/api/model/options` のモデルカタログを確認し、HTTP モードではリモートワークスペースが非対応である理由を表示します。
+
+## 開発
+
+パス解決は `node/paths.cjs` に集約され、macOS / Linux XDG / Windows と環境変数上書きに対応します。互換性スモークテストは `test/compatibility.test.cjs` にあります。
+
+```bash
+npm run check    # 全ソースの構文チェック
+npm test         # すべてのテスト
+npm run verify   # 構文チェック + すべてのテスト
+```
+
+トラブルシューティングログ: `${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` と Cindy のプラグイン/タスクログ。SSH モードではまず `hermes_status` で Hermes バージョンと `acp --check` を確認してください。ホワイトリスト外の追加 SSH 引数は保存時に拒否されます。

@@ -1,0 +1,109 @@
+# Hermes Harness
+
+Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그인은 이 컴퓨터의 독립적인 프로필에서 Hermes를 실행하거나, SSH로 다른 노드에서 실행하거나, `baseUrl + API Token`으로 LAN 또는 공개 도메인의 Hermes HTTP API Server에 연결할 수 있습니다.
+
+## 설정 방법
+
+1. Hermes CLI를 설치하고 로그인하거나 프로필을 구성합니다.
+   - 로컬 모드 기본 프로필은 `cindy`이며 위치는 `~/.hermes/profiles/cindy`입니다.
+   - 모델 공급자는 Hermes 프로필 자체의 `config.yaml`과 `.env`에서 설정합니다.
+2. Cindy에서 이 플러그인을 설치하거나 업데이트하고 **플러그인 → Hermes Harness** 설정을 엽니다.
+3. 실행 모드를 선택하고 저장합니다.
+   - **로컬**: 이 컴퓨터에서 `hermes -p <profile> acp`를 실행합니다. 파일 작업과 명령은 실제 프로젝트 디렉터리에 적용됩니다. `profile`을 `default`로 설정하면 `-p` 없이 Hermes 기본 프로필을 사용합니다.
+   - **SSH**: `ssh user@host`로 설정한 노드에서 `hermes acp`를 실행합니다. 포트, 개인 키, ProxyJump, 원격 `hermes` 경로, 허용 목록의 추가 SSH 옵션을 지원합니다. 세션 작업 디렉터리는 설정한 원격 디렉터리로 바뀌며, 비워 두면 SSH로 원격 `$HOME`을 조회해 사용합니다. Cindy MCP 서버는 노드에서 로컬 stdio 도구에 접근할 수 없으므로 생략됩니다.
+   - **HTTP API**: `baseUrl` + API Token으로 Hermes API Server에 연결합니다(예: `https://m.7mars.com`; LAN에서는 `http://10.1.1.55:8642`도 가능하지만 설정 페이지에서 평문 HTTP 위험 확인이 필요합니다). ACP 진입점은 `session/new`, `session/prompt`, 도구 이벤트, `session/request_permission`을 `/api/sessions`, `/chat/stream`, `/v1/runs/{id}/approval`로 변환합니다. 모델 선택과 추론 수준은 `/api/model/options`에서 가져오며 텍스트와 인라인 이미지 프롬프트를 지원합니다. Token은 Cindy 보안 저장소 `hermes_api_token`에 저장되고 플러그인 Node worker 메모리에만 보관됩니다. 설정 파일과 ACP 진입점에는 전달되지 않으며, worker의 로컬 루프백 브리지를 통해 서버에 접근합니다.
+
+## 설정
+
+설정은 플랫폼 사용자 데이터 디렉터리에 저장됩니다(macOS `~/Library/Application Support/cindy-hermes/settings.json`, Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 또는 `~/.local/share/cindy-hermes/settings.json`, Windows `%APPDATA%\cindy-hermes\settings.json`; 권한 0600, 비밀 정보 없음). 경로 재정의: `HERMES_HARNESS_SETTINGS`(설정 파일), `HERMES_HARNESS_RUNTIME`(런타임 브리지 파일), `HERMES_HARNESS_DATA_DIR`(플러그인 데이터 디렉터리), `HERMES_HOME`(Hermes 루트, 기본 `~/.hermes`). 플랫폼 경로가 아직 없으면 기존 `~/.local/share/cindy-hermes/settings.json`도 계속 사용합니다.
+
+| 필드 | 기본값 | 설명 |
+|---|---|---|
+| `mode` | `local` | `local` / `ssh` / `http` |
+| `profile` | `cindy` | 로컬 모드 프로필. `default`는 Hermes 기본 프로필(`-p` 없음) |
+| `hermesPath` | 비어 있음 | `hermes` 실행 파일의 절대 경로(선택). 저장 전에 `hermes --version`으로 확인 |
+| `cindyProviderId` | `newapi` | Hermes 프로필로 동기화할 Cindy 공급자 ID |
+| `syncScope` | `url` | 동기화 범위: `url`은 URL만, `url+models`는 채팅 모델 목록도, `full`은 기본 모델도 보정 |
+| `sshHost` | 비어 있음 | SSH 대상(`user@host`). SSH 모드에서 필수 |
+| `sshCwd` | 비어 있음 | 원격 세션 작업 디렉터리(절대 경로). 비우면 SSH로 원격 `$HOME` 확인 |
+| `sshPort` | 비어 있음 | SSH 포트(1–65535). 비우면 기본 포트 또는 ssh 설정 사용 |
+| `sshIdentityFile` | 비어 있음 | 로컬 개인 키 경로. 절대 경로 또는 `~/`로 시작 |
+| `sshProxyJump` | 비어 있음 | 점프 호스트 `user@host` 또는 `user@host:port`(`ssh -J`) |
+| `sshHermesPath` | 비어 있음 | 원격 `hermes` 명령 이름 또는 경로. 기본 `hermes` |
+| `sshExtraArgs` | 비어 있음 | 허용 목록 추가 SSH 인수: `-4/-6/-C/-q/-v`와 제한된 `-o Key=Value`(예 `ConnectTimeout=10`) |
+| `sshProfile` | 비어 있음 | SSH 원격 프로필. 비어 있거나 `default`면 원격 기본 프로필 |
+| `baseUrl` | 비어 있음 | HTTP API 모드의 Hermes API Server 루트 URL(보통 `https://`, 경로 접두사 가능) |
+| `allowInsecureHttp` | `false` | 평문 `http://` URL로 API Token을 보내기 전에 필요한 명시적 위험 확인 |
+
+저장된 설정이 없을 때 레거시 환경 변수(`HERMES_MODE`, `HERMES_PROFILE`, `HERMES_ACP_HOST`, `HERMES_REMOTE_CWD`, `HERMES_BINARY`, `HERMES_BASE_URL`)도 대체 값으로 사용됩니다. 저장 설정이 우선합니다. HTTP API Token은 설정 파일에 저장되지 않으며 설정 페이지에서 입력해 Cindy 보안 저장소에 저장합니다.
+
+`hermes_status` 도구는 사용 가능 여부와 ACP 의존성을 다시 확인하고 엔진 상태와 권한 모드를 Cindy에 보고합니다. `sync`에는 `status`(`ok` / `error`), `ok`, `lastAttemptAt`, `lastSuccessAt`, `failureCount`, `lastError`, `nextCheckAt`, `providerId`, `baseUrl`, `error` 등의 구조화 진단이 포함되며 설정 페이지에도 최근 동기화 결과가 표시됩니다. 로컬과 SSH 모델 목록은 worker가 짧은 수명의 Hermes ACP 세션을 시작해 `session/new`가 반환한 모델 목록을 읽습니다(약 5분 캐시, SSH는 먼저 원격 `$HOME` 확인). 플러그인은 프로필 `.env` 자격 증명을 읽지 않습니다. HTTP API 모드는 `baseUrl` + Token을 설정한 뒤 worker 브리지를 통해 `/api/model/options`를 읽고 Bearer Token으로 `/health`와 `/v1/capabilities`를 확인합니다. 평문 `http://`는 설정 페이지에서 명시적으로 확인하지 않으면 거부됩니다.
+
+로직 페이지는 공급자 동기화, 브리지 설정, 상태 게시를 직렬화해 시작, 설정 저장, 상태 도구, 주기적 확인이 서로 덮어쓰지 않도록 합니다. 주기적 동기화는 60초 기준 지터 간격이며 실패 시 지수 백오프(최대 30분), 성공 후 초기화됩니다. HTTP 모드는 세션 생성, 모델 카탈로그, 승인, 취소 요청에 타임아웃을 적용하고 SSE 스트림에는 연결과 유휴 타임아웃을 둡니다. 세션 취소 시 SSE를 중단하고 가능한 한 `/v1/runs/{id}/stop`을 호출합니다. 승인 프롬프트는 타임아웃 시 기본적으로 거부됩니다.
+
+## 원격 호출(동일 계정)
+
+플러그인이 로컬 Hermes 모드로 실행 중이면 `remoteWorkspace: true`를 선언해 Cindy가 이 컴퓨터의 엔진을 같은 계정의 다른 컴퓨터에 제공할 수 있습니다(플러그인 설정의 “원격 호출 허용”은 Cindy가 관리하며 기본은 꺼짐).
+
+원격 작업에서는 진입점이 `--cindy-remote-workspace`를 받고 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래의 일회용 프로필로 Hermes를 시작합니다:
+
+- `platform_toolsets.acp`를 `[]`로 강제하고 개인 `plugins` / `mcp_servers` / `hooks` 설정을 제거하며 빈 샌드박스 디렉터리에서 실행합니다.
+- Cindy가 `session/new`로 전달하는 HTTP MCP 서버(예: `cindy_exec`, `cindy_helper`)만 사용 가능하며 비 MCP 도구 호출은 차단하고 작업을 페일 클로즈합니다.
+- `.env` / 인증 자격 증명 / 모델 캐시를 읽기 전용 심볼릭 링크로 일회용 프로필에 공유하고 종료 시 임시 프로필과 bootstrap 기록을 삭제합니다.
+- 게스트 공유(`--cindy-guest-workspace`)와 SSH/HTTP 모드의 원격 호출은 아직 지원하지 않으며 페일 클로즈로 종료합니다.
+
+## Cindy 공급자 동기화
+
+플러그인이 상주하는 동안 Cindy 로컬 `custom_providers` 테이블(읽기 전용)에서 설정 공급자(기본 `newapi`)를 읽어 `baseUrl`을 기준으로 Hermes 프로필 `config.yaml`의 `model.base_url`(프로필이 해당 공급자를 사용하는 경우)과 `providers.<id>.base_url`을 업데이트합니다. 동기화는 플러그인 시작, 모델 선택기 새로고침, 설정 저장, 활성 기간 60초마다 실행됩니다. URL만 동기화하며 API 키는 Hermes 프로필 자체 `.env`에 남습니다.
+
+동기화 강화: worker는 읽기 전에 `custom_providers` 테이블과 `runtimes` 컬럼을 확인하고 `cindy-db-not-found`, `cindy-schema-unsupported`, `provider-base-url-invalid` 등의 오류를 구분합니다. SQLite는 읽기 전용으로 열고 `busy_timeout`을 설정합니다. YAML 쓰기는 따옴표 스칼라, 인라인 주석, CRLF를 지원하며 줄바꿈 스타일, 파일 권한, 동시 수정 재시도를 유지합니다. 실패 시 `config-busy` / `config-write-failed`를 반환하고 원본 파일을 손상시키지 않습니다.
+
+공급자 전체 연동 및 미리보기:
+
+- `url`: 공급자/모델 `base_url`만 동기화(기존 동작).
+- `url+models`: Cindy 공급자 `runtimes`의 사용 가능한 채팅 모델을 `providers.<id>.models`에 동기화합니다. 임베딩/판정 등 비채팅 모델은 제외합니다. 남아 있는 모델의 `context_window` 같은 기존 설정은 유지하고 새 모델은 빈 매핑, Cindy에서 삭제된 모델은 제거합니다.
+- `full`: `url+models` 후 현재 `model.default`가 동기화 목록에 없으면 첫 번째 사용 가능한 모델을 선택하고 `providers.<id>.model`도 동기화합니다.
+- 설정 페이지에 동기화 범위 선택기와 “동기화 미리보기” 버튼이 있습니다. 미리보기는 파일을 쓰지 않고 base_url, 모델 추가/제거/유지, 기본 모델 변경을 표시합니다. 실제 동기화는 기존처럼 시작, 새로고침, 설정 저장, 주기적 확인에서 실행됩니다.
+- Cindy 공급자에 사용 가능한 채팅 모델이 없으면 경고를 표시하고 모델 목록 동기화를 건너뛰며 기존 모델 설정을 변경하지 않습니다.
+
+## 진입점이 처리하는 호환성
+
+- Hermes의 `session/new`는 MCP 서버를 최대 16개까지만 허용합니다. 진입점은 이름으로 중복을 제거하고 Cindy 핵심 서비스를 우선 유지하며 제거된 이름을 stderr에 기록합니다.
+- Hermes는 HTTP MCP를 지원하지만 `initialize`에서 선언하지 않습니다. 진입점이 선언을 보완해 Cindy 도구 브리지와 Orca Worker가 동작합니다.
+- Hermes 편집 승인 모드를 Cindy 권한 모드로 양방향 매핑합니다(`default` ↔ `ask`, `acceptEdits` ↔ `workspace_session`).
+- 원격/게스트 작업 공간 요청은 Hermes 도구가 Hermes가 실행되는 컴퓨터에서 동작하므로 거부됩니다.
+
+설정 페이지는 `zh-CN`, `en`, `ja`, `ko`를 지원하며 브라우저 언어로 자동 선택합니다.
+
+## 진단 센터 및 마스킹된 진단 보고서
+
+- 설정 페이지의 “진단 실행” 버튼은 현재 폼 설정을 사용하며(저장 전에도 가능) 로컬 / SSH / HTTP 확인과 추가 검사를 함께 실행합니다:
+  - 프로필 설정이 존재하고 읽기/쓰기 가능한지(로컬 모드)
+  - Cindy 공급자 DB를 읽을 수 있고 스키마가 호환되며 base_url과 채팅 모델 수를 얻을 수 있는지
+  - 공급자 동기화 미리보기가 성공하고 현재 범위를 보고하는지
+  - 모델 검색 수(로컬 / SSH는 ACP, HTTP는 `/api/model/options`)
+  - MCP 정책(세션 서버 중복 제거 및 최대 16개 제한)
+  - `remoteWorkspace` 지원 여부
+- 결과는 `[OK]` / `[FAIL]`로 표시되며 “진단 보고서 복사” 버튼이 있습니다.
+- 보고서는 플러그인 버전, 생성 시간, 모드, 대상, 검사 항목, 오류 코드를 포함한 일반 텍스트입니다. 출력 전 Bearer Token, `sk-*` 형식 비밀, `api_key` / `token` / `secret` / `password` 할당, URL 내장 자격 증명을 마스킹하며 설정 Token이나 개인 키 내용은 포함하지 않습니다.
+
+## 프로필 자동 검색 및 환경 확인
+
+- 로컬 프로필 입력은 `${HERMES_HOME:-~/.hermes}/profiles/*/config.yaml`과 기본 루트 설정에서 채운 드롭다운으로 바뀌었습니다. 기존 설정값도 대체 항목으로 유지합니다.
+- SSH 모드에는 원격 프로필 선택기가 추가되었고 기본은 원격 기본 프로필입니다. 확인을 실행하거나 “환경 확인”을 클릭하면 원격 프로필이 나열됩니다.
+- “환경 확인” 버튼은 세 모드 모두에서 동작합니다:
+  - 로컬: 프로필 설정, Hermes 버전, `acp --check`, 원격 작업 공간 지원 여부를 확인합니다.
+  - SSH: 한 번의 SSH 명령으로 원격 `$HOME`, Hermes 경로/버전, 원격 프로필 목록, 선택 프로필 존재 여부, `acp --check`를 수집합니다.
+  - HTTP API: `baseUrl`과 Token(Cindy 보안 저장소에 저장된 Token 사용), `/health` 버전, `/v1/capabilities` 기능/런타임, `/api/model/options` 모델 카탈로그를 확인하고 HTTP 모드에서 원격 작업 공간이 지원되지 않는 이유를 표시합니다.
+
+## 개발
+
+경로 해석은 `node/paths.cjs`에 모여 있으며 macOS / Linux XDG / Windows와 환경 변수 재정의를 지원합니다. 호환성 스모크 테스트는 `test/compatibility.test.cjs`에 있습니다.
+
+```bash
+npm run check    # 모든 소스 구문 검사
+npm test         # 모든 테스트 실행
+npm run verify   # 구문 검사 + 모든 테스트
+```
+
+문제 해결 로그: `${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` 및 Cindy 플러그인/작업 로그. SSH 모드에서는 먼저 `hermes_status`로 Hermes 버전과 `acp --check`를 확인하세요. 허용 목록 밖의 추가 SSH 인수는 저장 시 거부됩니다.

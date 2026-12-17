@@ -1,0 +1,1210 @@
+'use strict';
+
+const readline = require('node:readline');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const https = require('node:https');
+const crypto = require('node:crypto');
+const { execFile, spawn } = require('node:child_process');
+const {
+  readConfig, validateConfig, writeConfig, findHermes, isExecutable, runtimeFilePath, normalizeBaseUrl,
+} = require('./config.cjs');
+const { catalogFromPayload, NON_CHAT } = require('./model-catalog.cjs');
+const { getScalar, setScalar, getMappingEntries, getMappingKeys, setMappingEntries } = require('./yaml-sync.cjs');
+const paths = require('./paths.cjs');
+const ssh = require('./ssh.cjs');
+
+const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
+
+function run(cmd, args, timeout) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeout || 15000, maxBuffer: 128 * 1024 }, (err, stdout, stderr) => {
+      resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+function short(text, max) {
+  const s = String(text || '').trim();
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+// ---------------------------------------------------------------------------
+// Local loopback bridge for HTTP API mode.
+// The remote token is only kept in this worker's memory and attached to upstream
+// requests here. The ACP entry talks to 127.0.0.1 and never sees the token.
+// ---------------------------------------------------------------------------
+
+const bridge = {
+  server: null,
+  port: 0,
+  localToken: '',
+  remoteBaseUrl: '',
+  remoteToken: '',
+  active: false,
+};
+
+function runtimeFile() {
+  return runtimeFilePath();
+}
+
+function removeRuntimeFile() {
+  try { fs.unlinkSync(runtimeFile()); } catch { /* absent */ }
+}
+
+function writeRuntimeFile() {
+  const file = runtimeFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ port: bridge.port, token: bridge.localToken }) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function closeBridge() {
+  if (bridge.server) {
+    try { bridge.server.close(); } catch { /* already closed */ }
+    bridge.server = null;
+  }
+  bridge.active = false;
+  bridge.port = 0;
+  bridge.localToken = '';
+  removeRuntimeFile();
+}
+
+function copyHeaders(src, drop) {
+  const out = {};
+  for (const [key, value] of Object.entries(src || {})) {
+    const lower = key.toLowerCase();
+    if (drop.has(lower)) continue;
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+const HOP_HEADERS = new Set([
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
+
+function startBridgeServer() {
+  if (bridge.server) return Promise.resolve(bridge.port);
+  return new Promise((resolve, reject) => {
+    const localToken = crypto.randomBytes(24).toString('hex');
+    const server = http.createServer((req, res) => {
+      const sendError = (status, message) => {
+        if (res.headersSent) { res.end(); return; }
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message } }));
+      };
+      if (req.headers['x-cindy-hermes-bridge'] !== localToken) {
+        req.resume();
+        sendError(403, 'forbidden');
+        return;
+      }
+      if (!bridge.active || !bridge.remoteBaseUrl || !bridge.remoteToken) {
+        req.resume();
+        sendError(503, 'Hermes HTTP bridge is not configured');
+        return;
+      }
+      const reqUrl = req.url || '/';
+      if (!reqUrl.startsWith('/') || /[\r\n]/.test(reqUrl)) {
+        req.resume();
+        sendError(400, 'invalid path');
+        return;
+      }
+      let target;
+      try {
+        target = new URL(bridge.remoteBaseUrl + reqUrl);
+      } catch {
+        req.resume();
+        sendError(400, 'invalid target URL');
+        return;
+      }
+      if (!target.href.startsWith(bridge.remoteBaseUrl + '/')) {
+        req.resume();
+        sendError(400, 'path escapes base URL');
+        return;
+      }
+      const headers = copyHeaders(req.headers, new Set([
+        ...HOP_HEADERS, 'host', 'authorization', 'x-cindy-hermes-bridge',
+      ]));
+      headers.authorization = 'Bearer ' + bridge.remoteToken;
+      const client = target.protocol === 'https:' ? https : http;
+      const upstream = client.request(target, { method: req.method, headers }, (upstreamRes) => {
+        const outHeaders = copyHeaders(upstreamRes.headers, HOP_HEADERS);
+        try {
+          res.writeHead(upstreamRes.statusCode || 502, outHeaders);
+          res.flushHeaders();
+        } catch { /* client gone */ }
+        upstreamRes.pipe(res);
+        upstreamRes.on('error', () => { try { res.destroy(); } catch { /* ignore */ } });
+      });
+      upstream.on('error', (err) => {
+        if (!res.headersSent) sendError(502, 'Hermes HTTP upstream error: ' + short(err && err.message, 200));
+        else { try { res.destroy(); } catch { /* ignore */ } }
+      });
+      req.on('aborted', () => upstream.destroy());
+      res.on('close', () => { if (!res.writableEnded) upstream.destroy(); });
+      req.pipe(upstream);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      bridge.server = server;
+      bridge.port = server.address().port;
+      bridge.localToken = localToken;
+      resolve(bridge.port);
+    });
+  });
+}
+
+function insecureHttpBlocked(cfg) {
+  return cfg.mode === 'http' && /^http:\/\//i.test(cfg.baseUrl) && cfg.allowInsecureHttp !== true;
+}
+
+async function configureBridge(params, request) {
+  const cfg = readConfig();
+  if (cfg.mode !== 'http') {
+    bridge.remoteBaseUrl = '';
+    bridge.remoteToken = '';
+    bridge.active = false;
+    closeBridge();
+    return { ok: true, active: false, mode: cfg.mode };
+  }
+  if (!cfg.baseUrl) {
+    closeBridge();
+    return { ok: false, error: 'missing-base-url' };
+  }
+  if (insecureHttpBlocked(cfg)) {
+    bridge.remoteBaseUrl = '';
+    bridge.remoteToken = '';
+    bridge.active = false;
+    closeBridge();
+    return { ok: false, error: 'insecure-http-unconfirmed' };
+  }
+  const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+  const token = injected || (params && typeof params.token === 'string' ? params.token : '');
+  if (!token) {
+    bridge.remoteBaseUrl = cfg.baseUrl;
+    bridge.remoteToken = '';
+    bridge.active = false;
+    closeBridge();
+    return { ok: false, error: 'missing-token' };
+  }
+  bridge.remoteBaseUrl = cfg.baseUrl;
+  bridge.remoteToken = token;
+  bridge.active = true;
+  await startBridgeServer();
+  writeRuntimeFile();
+  return { ok: true, active: true, mode: 'http', baseUrl: cfg.baseUrl, port: bridge.port };
+}
+
+async function httpStatus(cfg, token) {
+  if (!cfg.baseUrl) {
+    return { ok: false, mode: 'http', target: '', output: '', error: 'HTTP API base URL is not configured' };
+  }
+  if (insecureHttpBlocked(cfg)) {
+    return { ok: false, mode: 'http', target: cfg.baseUrl, output: '', error: 'Plain HTTP API base URL requires explicit confirmation in plugin settings' };
+  }
+  if (!token) {
+    return { ok: false, mode: 'http', target: cfg.baseUrl, output: '', error: 'HTTP API token is not configured in plugin settings' };
+  }
+  try {
+    const healthRes = await fetch(cfg.baseUrl + '/health', { signal: AbortSignal.timeout(10000) });
+    const health = healthRes.ok ? await healthRes.json().catch(() => ({})) : {};
+    const capRes = await fetch(cfg.baseUrl + '/v1/capabilities', {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!capRes.ok) {
+      const reason = (capRes.status === 401 || capRes.status === 403)
+        ? 'HTTP API authentication failed (HTTP ' + capRes.status + ')'
+        : 'HTTP API check failed (HTTP ' + capRes.status + ')';
+      return { ok: false, mode: 'http', target: cfg.baseUrl, output: '', error: reason };
+    }
+    const version = typeof health.version === 'string' && health.version ? 'Hermes Agent v' + health.version : 'Hermes Agent';
+    return { ok: true, mode: 'http', target: cfg.baseUrl, output: version + ' HTTP API' };
+  } catch (e) {
+    return { ok: false, mode: 'http', target: cfg.baseUrl, output: '', error: short((e && e.message) || e, 300) };
+  }
+}
+
+function localProfileArgs(profile) {
+  return profile && profile !== 'default' ? ['-p', profile] : [];
+}
+
+async function checkStatus(cfg, request) {
+  if (cfg.mode === 'http') {
+    const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+    const token = injected || bridge.remoteToken || '';
+    return httpStatus(cfg, token);
+  }
+  if (cfg.mode === 'ssh') {
+    if (!cfg.sshHost) {
+      return { ok: false, mode: 'ssh', target: '', output: '', error: 'SSH target is not configured (expected user@host)' };
+    }
+    const sshArgs = ssh.buildSshArgs(cfg, ssh.remoteStatusCommand(cfg), { connectTimeout: 6, alive: true });
+    const r = await run('ssh', sshArgs, 20000);
+    return {
+      ok: !r.err,
+      mode: 'ssh',
+      target: cfg.sshHost,
+      output: short(r.stdout || r.stderr, 500),
+      error: r.err ? short(r.stderr || r.err.message, 300) : undefined,
+    };
+  }
+  const found = findHermes(cfg);
+  if (!found.path) {
+    return { ok: false, mode: 'local', target: 'profile ' + cfg.profile, output: '', error: short(found.error, 300) };
+  }
+  const ver = await run(found.path, ['--version'], 12000);
+  const check = await run(found.path, localProfileArgs(cfg.profile).concat(['acp', '--check']), 15000);
+  const versionLine = ver.stdout.trim().split('\n')[0] || '';
+  const checkText = (check.stdout + '\n' + check.stderr).trim();
+  const checkLine = checkText.split('\n').pop() || '';
+  return {
+    ok: !ver.err && !check.err,
+    mode: 'local',
+    target: 'profile ' + cfg.profile,
+    output: [versionLine, checkLine].filter(Boolean).join('\n'),
+    error: (!ver.err && !check.err) ? undefined : short((ver.err ? ver.stderr || ver.err.message : check.stderr || check.err.message), 300),
+  };
+}
+
+let httpModelsCache = { key: '', at: 0, models: [] };
+
+async function listHttpModels(cfg, token) {
+  if (!cfg.baseUrl || !token || insecureHttpBlocked(cfg)) return [];
+  const cacheKey = cfg.baseUrl + '\n' + token;
+  if (httpModelsCache.key === cacheKey && Date.now() - httpModelsCache.at < 60 * 1000) {
+    return httpModelsCache.models;
+  }
+  const res = await fetch(cfg.baseUrl + '/api/model/options', {
+    headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error('model options endpoint HTTP ' + res.status);
+  const catalog = catalogFromPayload(await res.json());
+  httpModelsCache = { key: cacheKey, at: Date.now(), models: catalog.models };
+  return catalog.models;
+}
+
+function modelsFromAcpResult(result) {
+  const data = result && typeof result === 'object' ? result : {};
+  const out = [];
+  const seen = new Set();
+  const push = (rawId, rawName, rawDescription) => {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : id;
+    const entry = { id, name };
+    if (typeof rawDescription === 'string' && rawDescription.trim()) entry.description = rawDescription.trim();
+    out.push(entry);
+  };
+  const state = data.models && typeof data.models === 'object' ? data.models : null;
+  const list = state && Array.isArray(state.availableModels) ? state.availableModels
+    : (state && Array.isArray(state.available_models) ? state.available_models : []);
+  for (const item of list) {
+    if (typeof item === 'string') push(item, item);
+    else if (item && typeof item === 'object') push(item.modelId || item.model_id || item.id, item.name, item.description);
+  }
+  if (!out.length && Array.isArray(data.configOptions)) {
+    const option = data.configOptions.find((item) => item && item.id === 'model');
+    if (option && Array.isArray(option.options)) {
+      for (const item of option.options) {
+        if (item && typeof item === 'object') push(item.value || item.id, item.name, item.description);
+      }
+    }
+  }
+  return out.slice(0, 200);
+}
+
+const remoteHomeCache = new Map();
+
+async function resolveRemoteHomeCached(cfg) {
+  const key = [cfg.sshHost, cfg.sshPort, cfg.sshIdentityFile, cfg.sshProxyJump, cfg.sshHermesPath, cfg.sshExtraArgs].join('\n');
+  const cached = remoteHomeCache.get(key);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.home;
+  const home = await ssh.resolveRemoteHome(cfg, { timeoutMs: 10000 });
+  if (home) remoteHomeCache.set(key, { at: Date.now(), home });
+  return home;
+}
+
+async function discoverAcpModels(cfg) {
+  let cwd;
+  if (cfg.mode === 'ssh') {
+    if (!cfg.sshHost) return [];
+    if (cfg.sshCwd) cwd = cfg.sshCwd;
+    else {
+      cwd = await resolveRemoteHomeCached(cfg);
+      if (!cwd) return [];
+    }
+  } else {
+    cwd = paths.homeDir();
+  }
+  return new Promise((resolve) => {
+    let child = null;
+    let timer = null;
+    let settled = false;
+    let buffer = '';
+    let step = 0;
+    const finish = (models) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (child) {
+        try { child.stdin.end(); } catch { /* ignore */ }
+        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        const killTimer = setTimeout(() => {
+          try { if (child && !child.killed) child.kill('SIGKILL'); } catch { /* ignore */ }
+        }, 1000);
+        if (killTimer && typeof killTimer.unref === 'function') killTimer.unref();
+      }
+      resolve(Array.isArray(models) ? models : []);
+    };
+    try {
+      if (cfg.mode === 'ssh') {
+        if (!cfg.sshHost) { resolve([]); return; }
+        const args = ssh.buildSshArgs(cfg, ssh.remoteHermesCommand(cfg, ssh.remoteProfileArgs(cfg).concat(['acp'])), { connectTimeout: 6, alive: true });
+        child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      } else {
+        const found = findHermes(cfg);
+        if (!found.path) { resolve([]); return; }
+        child = spawn(found.path, localProfileArgs(cfg.profile).concat(['acp']), { stdio: ['pipe', 'pipe', 'pipe'] });
+      }
+    } catch {
+      resolve([]);
+      return;
+    }
+    timer = setTimeout(() => finish([]), cfg.mode === 'ssh' ? 30000 : 20000);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    const send = (id, method, params) => {
+      try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); } catch { finish([]); }
+    };
+    const handleMessage = (line) => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.id === 1 && step === 0) {
+        if (msg.error) { finish([]); return; }
+        step = 1;
+        send(2, 'session/new', { cwd, mcpServers: [] });
+        return;
+      }
+      if (msg.id === 2 && step === 1) {
+        step = 2;
+        finish(msg.error ? [] : modelsFromAcpResult(msg.result || {}));
+      }
+    };
+    if (child.stdout) {
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk.toString();
+        let idx;
+        while ((idx = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 1);
+          if (line.trim()) handleMessage(line);
+        }
+      });
+    }
+    if (child.stderr) child.stderr.on('data', () => { /* discard diagnostics; never include credentials */ });
+    child.on('error', () => finish([]));
+    child.on('close', () => { if (!settled) finish([]); });
+    if (child.stdin) child.stdin.on('error', () => finish([]));
+    send(1, 'initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: 'cindy-hermes-models', version: '1.7.0' },
+    });
+  });
+}
+
+const ACP_MODELS_TTL = 5 * 60 * 1000;
+const ACP_MODELS_FAIL_TTL = 30 * 1000;
+const acpModelsCache = new Map();
+const acpModelsInFlight = new Map();
+
+async function listAcpModels(cfg) {
+  const key = [
+    cfg.mode, cfg.profile, cfg.hermesPath, cfg.sshHost, cfg.sshPort,
+    cfg.sshIdentityFile, cfg.sshProxyJump, cfg.sshHermesPath, cfg.sshExtraArgs, cfg.sshCwd,
+  ].join('\n');
+  const cached = acpModelsCache.get(key);
+  if (cached && Date.now() - cached.at < cached.ttl) return cached.models;
+  if (acpModelsInFlight.has(key)) return acpModelsInFlight.get(key);
+  const task = discoverAcpModels(cfg).then((models) => {
+    if (models.length) {
+      acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_TTL, models });
+      return models;
+    }
+    if (cached && cached.models.length) {
+      acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_FAIL_TTL, models: cached.models });
+      return cached.models;
+    }
+    acpModelsCache.set(key, { at: Date.now(), ttl: ACP_MODELS_FAIL_TTL, models: [] });
+    return [];
+  }).catch(() => (cached && cached.models) || []).finally(() => {
+    acpModelsInFlight.delete(key);
+  });
+  acpModelsInFlight.set(key, task);
+  return task;
+}
+
+async function listModels(cfg, request) {
+  if (cfg.mode !== 'http') return listAcpModels(cfg);
+  const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+  const token = injected || bridge.remoteToken || '';
+  return listHttpModels(cfg, token);
+}
+
+async function setConfig(input) {
+  const checked = validateConfig(input);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  const next = checked.config;
+  if (next.mode === 'local' && next.hermesPath) {
+    if (!isExecutable(next.hermesPath)) return { ok: false, error: 'hermes-path-not-executable' };
+    const ver = await run(next.hermesPath, ['--version'], 12000);
+    if (ver.err) return { ok: false, error: 'hermes-path-not-runnable' };
+  }
+  writeConfig(next);
+  return { ok: true, config: next };
+}
+
+function profileConfigPath(profile) {
+  return paths.profileConfigPath(profile);
+}
+
+function pickRuntime(runtimes) {
+  if (!runtimes || typeof runtimes !== 'object') return null;
+  return runtimes.pi || runtimes['claude-code'] || runtimes.codex || Object.values(runtimes)[0] || null;
+}
+
+function modelsFromRuntime(runtime) {
+  const list = runtime && Array.isArray(runtime.models) ? runtime.models : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    let id = '';
+    if (typeof item === 'string') id = item.trim();
+    else if (item && typeof item === 'object') id = String(item.id || item.name || '').trim();
+    if (!id || seen.has(id) || NON_CHAT.test(id)) continue;
+    seen.add(id);
+    out.push({ id });
+  }
+  return out;
+}
+
+function readCindyProviderBaseUrl(providerId) {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require('node:sqlite')); } catch { return { ok: false, error: 'sqlite-unavailable' }; }
+  const files = paths.cindyDbCandidates();
+  if (!files.length) return { ok: false, error: 'cindy-db-not-found' };
+  let sawValidDb = false;
+  let sawSchemaIssue = false;
+  let sawInvalidProvider = false;
+  let lastError = '';
+  for (const file of files) {
+    let db = null;
+    try {
+      db = new DatabaseSync(file, { readOnly: true });
+      try { db.exec('PRAGMA busy_timeout = 1500'); } catch { /* best effort */ }
+      const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_providers'").get();
+      if (!table) { sawSchemaIssue = true; continue; }
+      const columns = db.prepare('PRAGMA table_info(custom_providers)').all();
+      if (!Array.isArray(columns) || !columns.some((col) => col && col.name === 'runtimes')) {
+        sawSchemaIssue = true;
+        continue;
+      }
+      sawValidDb = true;
+      const row = db.prepare('SELECT runtimes FROM custom_providers WHERE id = ?').get(providerId);
+      if (!row) continue;
+      if (typeof row.runtimes !== 'string') { sawInvalidProvider = true; continue; }
+      let runtimes;
+      try { runtimes = JSON.parse(row.runtimes); } catch { sawInvalidProvider = true; continue; }
+      if (!runtimes || typeof runtimes !== 'object') { sawInvalidProvider = true; continue; }
+      const runtime = pickRuntime(runtimes);
+      const url = normalizeBaseUrl(runtime && runtime.baseUrl);
+      if (!url) { sawInvalidProvider = true; continue; }
+      return { ok: true, baseUrl: url, models: modelsFromRuntime(runtime) };
+    } catch (e) {
+      lastError = String((e && e.message) || e).slice(0, 200);
+    } finally {
+      try { if (db) db.close(); } catch { /* ignore */ }
+    }
+  }
+  if (sawValidDb) {
+    if (sawInvalidProvider) return { ok: false, error: 'provider-base-url-invalid' };
+    return { ok: true, baseUrl: null, models: [] };
+  }
+  if (sawSchemaIssue) return { ok: false, error: 'cindy-schema-unsupported' };
+  return { ok: false, error: 'cindy-provider-read-failed', message: lastError };
+}
+
+function parseSyncScope(value) {
+  const scope = String(value == null ? '' : value).trim();
+  return (scope === 'url' || scope === 'url+models' || scope === 'full') ? scope : '';
+}
+
+function readProfileConfig(cfg) {
+  const file = profileConfigPath(cfg.profile);
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile()) return { ok: false, error: 'config-not-found' };
+    if (st.size > 4 * 1024 * 1024) return { ok: false, error: 'config-too-large' };
+    return { ok: true, file, stat: st, text: fs.readFileSync(file, 'utf8') };
+  } catch {
+    return { ok: false, error: 'config-not-found' };
+  }
+}
+
+function buildSyncPlan(cfg, providerId, scope, lookup, file) {
+  const text = file.text;
+  let nextText = text;
+  const changes = [];
+  const warnings = [];
+  const modelProvider = getScalar(text, ['model', 'provider']) || '';
+  const urlPaths = [['providers', providerId, 'base_url']];
+  if (!modelProvider || modelProvider === providerId) urlPaths.push(['model', 'base_url']);
+  for (const p of urlPaths) {
+    const from = getScalar(text, p);
+    if (from !== lookup.baseUrl) {
+      nextText = setScalar(nextText, p, lookup.baseUrl);
+      changes.push({ kind: 'baseUrl', path: p.join('.'), from, to: lookup.baseUrl });
+    }
+  }
+
+  let modelsSummary = null;
+  let syncedIds = [];
+  if (scope !== 'url') {
+    const existingMap = getMappingEntries(text, ['providers', providerId, 'models']);
+    const existingEntries = existingMap ? existingMap.entries : [];
+    const existingByKey = new Map(existingEntries.map((entry) => [entry.key, entry]));
+    const existingKeys = existingEntries.map((entry) => entry.key);
+    const sourceIds = (lookup.models || []).map((item) => item.id);
+    if (!sourceIds.length) {
+      warnings.push('no-models-in-source');
+      syncedIds = existingKeys;
+      modelsSummary = { sourceCount: 0, added: [], removed: [], kept: existingKeys, fromCount: existingKeys.length, toCount: existingKeys.length };
+    } else {
+      syncedIds = sourceIds;
+      const added = sourceIds.filter((id) => !existingByKey.has(id));
+      const removed = existingKeys.filter((id) => !sourceIds.includes(id));
+      const kept = sourceIds.filter((id) => existingByKey.has(id));
+      const sameOrder = existingEntries.length === sourceIds.length
+        && existingKeys.every((key, index) => key === sourceIds[index]);
+      if (!sameOrder) {
+        const entries = sourceIds.map((id) => existingByKey.get(id) || { key: id });
+        nextText = setMappingEntries(nextText, ['providers', providerId, 'models'], entries);
+        changes.push({
+          kind: 'models', path: 'providers.' + providerId + '.models',
+          added, removed, kept, fromCount: existingKeys.length, toCount: sourceIds.length,
+        });
+      }
+      modelsSummary = {
+        sourceCount: sourceIds.length, added, removed, kept,
+        fromCount: existingKeys.length, toCount: sourceIds.length,
+      };
+    }
+  }
+
+  if (scope === 'full') {
+    const pool = syncedIds.length ? syncedIds : (lookup.models || []).map((item) => item.id);
+    if (pool.length) {
+      const currentDefault = getScalar(nextText, ['model', 'default']) || '';
+      let targetDefault = currentDefault;
+      if (!pool.includes(targetDefault)) targetDefault = pool[0];
+      if (targetDefault && targetDefault !== currentDefault) {
+        nextText = setScalar(nextText, ['model', 'default'], targetDefault);
+        changes.push({ kind: 'defaultModel', path: 'model.default', from: currentDefault || null, to: targetDefault });
+      }
+      if (targetDefault) {
+        const providerModel = getScalar(nextText, ['providers', providerId, 'model']) || '';
+        if (providerModel !== targetDefault) {
+          nextText = setScalar(nextText, ['providers', providerId, 'model'], targetDefault);
+          changes.push({ kind: 'providerModel', path: 'providers.' + providerId + '.model', from: providerModel || null, to: targetDefault });
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    changed: nextText !== text,
+    providerId,
+    profile: cfg.profile,
+    scope,
+    baseUrl: lookup.baseUrl,
+    changes,
+    models: modelsSummary,
+    warnings,
+    nextText,
+    file,
+  };
+}
+
+function planForOutput(plan) {
+  return {
+    ok: true,
+    changed: plan.changed,
+    providerId: plan.providerId,
+    profile: plan.profile,
+    scope: plan.scope,
+    baseUrl: plan.baseUrl,
+    changes: plan.changes,
+    models: plan.models,
+    warnings: plan.warnings,
+  };
+}
+
+async function syncPreview(params) {
+  const cfg = readConfig();
+  const providerId = String((params && params.providerId) || cfg.cindyProviderId || 'newapi').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider' };
+  const scope = parseSyncScope(params && params.syncScope != null ? params.syncScope : cfg.syncScope);
+  if (!scope) return { ok: false, error: 'invalid-syncScope' };
+  const lookup = readCindyProviderBaseUrl(providerId);
+  if (!lookup || !lookup.ok) {
+    const out = { ok: false, error: (lookup && lookup.error) || 'cindy-provider-read-failed', providerId };
+    if (lookup && lookup.message) out.message = lookup.message;
+    return out;
+  }
+  if (!lookup.baseUrl) return { ok: false, error: 'provider-not-found', providerId };
+  const file = readProfileConfig(cfg);
+  if (!file.ok) return { ok: false, error: file.error, providerId };
+  const plan = buildSyncPlan(cfg, providerId, scope, lookup, file);
+  return planForOutput(plan);
+}
+
+async function syncFromCindy() {
+  const cfg = readConfig();
+  const providerId = String(cfg.cindyProviderId || 'newapi').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider', providerId };
+  const scope = parseSyncScope(cfg.syncScope || 'url');
+  if (!scope) return { ok: false, error: 'invalid-syncScope', providerId };
+  let lookup;
+  try { lookup = readCindyProviderBaseUrl(providerId); }
+  catch (e) {
+    return { ok: false, error: 'cindy-provider-read-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
+  }
+  if (!lookup || !lookup.ok) {
+    const out = { ok: false, error: (lookup && lookup.error) || 'cindy-provider-read-failed', providerId };
+    if (lookup && lookup.message) out.message = lookup.message;
+    return out;
+  }
+  if (!lookup.baseUrl) return { ok: false, error: 'provider-not-found', providerId };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const file = readProfileConfig(cfg);
+    if (!file.ok) return { ok: false, error: file.error, providerId };
+    const plan = buildSyncPlan(cfg, providerId, scope, lookup, file);
+    if (!plan.changed) return Object.assign({ source: 'cindy' }, planForOutput(plan));
+    let after;
+    try { after = fs.statSync(file.file); } catch { return { ok: false, error: 'config-not-found', providerId }; }
+    if (after.mtimeMs !== file.stat.mtimeMs || after.size !== file.stat.size) {
+      if (attempt < 2) continue;
+      return { ok: false, error: 'config-busy', providerId };
+    }
+    let mode = 0o600;
+    try { mode = file.stat.mode & 0o777; } catch { /* default */ }
+    const tmp = file.file + '.' + process.pid + '.' + attempt + '.tmp';
+    try {
+      fs.writeFileSync(tmp, plan.nextText, { mode });
+      try { fs.chmodSync(tmp, mode); } catch { /* ignore */ }
+      fs.renameSync(tmp, file.file);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      return { ok: false, error: 'config-write-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
+    }
+    return Object.assign({ source: 'cindy' }, planForOutput(plan));
+  }
+  return { ok: false, error: 'config-busy', providerId };
+}
+
+async function syncProvider(params) {
+  const cfg = readConfig();
+  const providerId = String((params && params.providerId) || cfg.cindyProviderId || 'newapi').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider' };
+  const baseUrl = normalizeBaseUrl(params && params.baseUrl);
+  if (!baseUrl) return { ok: false, error: 'invalid-base-url' };
+  const file = profileConfigPath(cfg.profile);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let text;
+    let before;
+    try {
+      before = fs.statSync(file);
+      if (!before.isFile()) return { ok: false, error: 'config-not-found' };
+      if (before.size > 4 * 1024 * 1024) return { ok: false, error: 'config-too-large' };
+      text = fs.readFileSync(file, 'utf8');
+    } catch {
+      return { ok: false, error: 'config-not-found' };
+    }
+    let changed = false;
+    const modelProvider = getScalar(text, ['model', 'provider']) || '';
+    const yamlPaths = [['providers', providerId, 'base_url']];
+    if (!modelProvider || modelProvider === providerId) yamlPaths.push(['model', 'base_url']);
+    for (const p of yamlPaths) {
+      if (getScalar(text, p) !== baseUrl) {
+        text = setScalar(text, p, baseUrl);
+        changed = true;
+      }
+    }
+    if (!changed) return { ok: true, changed: false, providerId, baseUrl, profile: cfg.profile };
+    let after;
+    try { after = fs.statSync(file); } catch { return { ok: false, error: 'config-not-found' }; }
+    if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
+      if (attempt < 2) continue;
+      return { ok: false, error: 'config-busy' };
+    }
+    let mode = 0o600;
+    try { mode = before.mode & 0o777; } catch { /* default */ }
+    const tmp = file + '.' + process.pid + '.' + attempt + '.tmp';
+    try {
+      fs.writeFileSync(tmp, text, { mode });
+      try { fs.chmodSync(tmp, mode); } catch { /* ignore */ }
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      return { ok: false, error: 'config-write-failed', message: String((e && e.message) || e).slice(0, 200) };
+    }
+    return { ok: true, changed: true, providerId, baseUrl, profile: cfg.profile };
+  }
+  return { ok: false, error: 'config-busy' };
+}
+
+function listProfilesResult() {
+  return { ok: true, profiles: paths.listHermesProfiles() };
+}
+
+async function probeLocal(cfg) {
+  const checks = [];
+  const profileList = paths.listHermesProfiles();
+  const profiles = profileList.map((p) => p.id);
+  const selected = profileList.find((p) => p.id === (cfg.profile || 'default'));
+  checks.push({
+    id: 'profiles', ok: !!(selected && selected.exists), value: profiles,
+    selected: cfg.profile || 'default',
+    error: selected && selected.exists ? undefined : 'profile-config-not-found',
+  });
+  const found = findHermes(cfg);
+  let version = '';
+  let acp = '';
+  if (!found.path) {
+    checks.push({ id: 'hermes', ok: false, error: short(found.error, 200) });
+    checks.push({ id: 'acp', ok: false, error: 'hermes-not-found' });
+  } else {
+    const ver = await run(found.path, ['--version'], 12000);
+    version = (ver.stdout || '').trim().split('\n')[0] || '';
+    checks.push({
+      id: 'hermes', ok: !ver.err && !!version, value: version,
+      error: ver.err ? short(ver.stderr || ver.err.message, 200) : undefined,
+    });
+    const check = await run(found.path, localProfileArgs(cfg.profile).concat(['acp', '--check']), 15000);
+    const text = ((check.stdout || '') + '\n' + (check.stderr || '')).trim();
+    acp = text.split('\n').pop() || '';
+    checks.push({
+      id: 'acp', ok: !check.err && /ok/i.test(acp), value: acp,
+      error: check.err || !/ok/i.test(acp) ? short(check.stderr || acp || check.err.message, 200) : undefined,
+    });
+  }
+  const ok = checks.every((c) => c.ok);
+  return {
+    ok, mode: 'local', target: 'profile ' + (cfg.profile || 'default'), version, profiles,
+    remoteWorkspace: { supported: true }, checks,
+    error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || 'probe-failed'),
+  };
+}
+
+async function probeSsh(cfg) {
+  if (!cfg.sshHost) return { ok: false, mode: 'ssh', target: '', error: 'invalid-sshHost', checks: [] };
+  const configured = String(cfg.sshHermesPath || '').trim();
+  const init = configured ? 'HBIN=' + ssh.shellQuoteHomePath(configured) : 'HBIN=$(command -v hermes 2>/dev/null || true)';
+  const script = [
+    "printf 'HOME=%s\\n' \"$HOME\"",
+    init,
+    "printf 'HERMES=%s\\n' \"$HBIN\"",
+    'if [ -n "$HBIN" ]; then',
+    '  "$HBIN" --version 2>&1 | head -1 | sed \'s/^/VERSION=/\'',
+    '  "$HBIN" acp --check 2>&1 | tail -1 | sed \'s/^/ACP=/\'',
+    'fi',
+    'if [ -f "$HOME/.hermes/config.yaml" ]; then printf \'PROFILE=default\\n\'; fi',
+    'if [ -d "$HOME/.hermes/profiles" ]; then',
+    '  for d in "$HOME/.hermes/profiles"/*; do',
+    '    [ -d "$d" ] || continue',
+    '    printf \'PROFILE=%s\\n\' "$(basename "$d")"',
+    '  done',
+    'fi',
+  ].join('\n');
+  const args = ssh.buildSshArgs(cfg, script, { connectTimeout: 8, alive: true });
+  const r = await run('ssh', args, 20000);
+  const out = r.stdout || '';
+  let home = '';
+  let hermesPath = '';
+  let version = '';
+  let acp = '';
+  const profiles = [];
+  for (const line of out.split(/\r?\n/)) {
+    if (line.startsWith('HOME=')) home = line.slice(5).trim();
+    else if (line.startsWith('HERMES=')) hermesPath = line.slice(7).trim();
+    else if (line.startsWith('VERSION=')) version = line.slice(8).trim();
+    else if (line.startsWith('ACP=')) acp = line.slice(4).trim();
+    else if (line.startsWith('PROFILE=')) {
+      const name = line.slice(8).trim();
+      if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && !profiles.includes(name)) profiles.push(name);
+    }
+  }
+  const checks = [];
+  checks.push({ id: 'home', ok: /^\/[^\r\n\0]*$/.test(home), value: home, error: /^\/[^\r\n\0]*$/.test(home) ? undefined : 'remote-home-unavailable' });
+  checks.push({
+    id: 'hermes', ok: !!hermesPath && !!version, value: version, path: hermesPath,
+    error: hermesPath && version ? undefined : 'hermes-not-found',
+  });
+  const selectedProfile = String(cfg.sshProfile || '').trim() || 'default';
+  const profileOk = selectedProfile === 'default' || profiles.includes(selectedProfile);
+  checks.push({
+    id: 'profiles', ok: profileOk, value: profiles, selected: selectedProfile,
+    error: profileOk ? undefined : 'ssh-profile-not-found',
+  });
+  checks.push({ id: 'acp', ok: !!acp && /ok/i.test(acp), value: acp, error: acp && /ok/i.test(acp) ? undefined : 'acp-check-failed' });
+  const sshOk = !r.err;
+  const ok = sshOk && checks.every((c) => c.ok);
+  return {
+    ok, mode: 'ssh', target: cfg.sshHost, home, hermesPath, version, profiles,
+    remoteWorkspace: { supported: false, reason: 'ssh-mode' }, checks,
+    error: ok ? undefined : short(r.stderr || r.err && r.err.message || (checks.find((c) => !c.ok) || {}).error || 'probe-failed', 300),
+  };
+}
+
+async function probeHttp(cfg, request) {
+  const checks = [];
+  const baseUrl = normalizeBaseUrl(cfg.baseUrl);
+  if (!baseUrl) {
+    checks.push({ id: 'baseUrl', ok: false, error: 'invalid-baseUrl' });
+    return { ok: false, mode: 'http', target: cfg.baseUrl || '', error: 'invalid-baseUrl', checks };
+  }
+  checks.push({ id: 'baseUrl', ok: true, value: baseUrl });
+  if (insecureHttpBlocked(cfg)) {
+    checks.push({ id: 'security', ok: false, error: 'insecure-http-unconfirmed' });
+    return { ok: false, mode: 'http', target: baseUrl, error: 'insecure-http-unconfirmed', checks };
+  }
+  const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+  const token = injected || bridge.remoteToken || '';
+  if (!token) {
+    checks.push({ id: 'token', ok: false, error: 'missing-token' });
+    return { ok: false, mode: 'http', target: baseUrl, error: 'missing-token', checks };
+  }
+  checks.push({ id: 'token', ok: true });
+
+  let version = '';
+  let healthOk = false;
+  let healthError = '';
+  try {
+    const res = await fetch(baseUrl + '/health', { signal: AbortSignal.timeout(10000) });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (typeof data.version === 'string') version = data.version;
+      healthOk = data.status === 'ok' || !!version || res.status === 200;
+    } else {
+      healthError = 'HTTP ' + res.status;
+    }
+  } catch (e) {
+    healthError = short((e && e.message) || e, 200);
+  }
+  checks.push({ id: 'health', ok: healthOk, value: version ? 'v' + version : 'ok', error: healthOk ? undefined : healthError || 'health-check-failed' });
+
+  let caps = null;
+  let capsOk = false;
+  let capsError = '';
+  try {
+    const res = await fetch(baseUrl + '/v1/capabilities', {
+      headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      caps = await res.json().catch(() => ({}));
+      capsOk = !!caps && typeof caps === 'object';
+    } else {
+      capsError = (res.status === 401 || res.status === 403) ? 'HTTP ' + res.status + ' authentication failed' : 'HTTP ' + res.status;
+    }
+  } catch (e) {
+    capsError = short((e && e.message) || e, 200);
+  }
+  checks.push({ id: 'capabilities', ok: capsOk, value: caps && caps.object ? caps.object : 'ok', error: capsOk ? undefined : capsError || 'capabilities-check-failed' });
+
+  let modelCount = 0;
+  let currentModel = '';
+  let currentProvider = '';
+  let modelsOk = false;
+  let modelsError = '';
+  try {
+    const res = await fetch(baseUrl + '/api/model/options', {
+      headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.ok) {
+      const catalog = catalogFromPayload(await res.json());
+      modelCount = catalog.models.length;
+      currentModel = catalog.currentModel || '';
+      currentProvider = catalog.currentProvider || '';
+      modelsOk = true;
+    } else {
+      modelsError = 'HTTP ' + res.status;
+    }
+  } catch (e) {
+    modelsError = short((e && e.message) || e, 200);
+  }
+  checks.push({ id: 'models', ok: modelsOk, value: modelCount + ' models', error: modelsOk ? undefined : modelsError || 'models-check-failed' });
+
+  const runtime = caps && caps.runtime && typeof caps.runtime === 'object' ? caps.runtime : {};
+  const featureCount = caps && caps.features && typeof caps.features === 'object' ? Object.keys(caps.features).length : 0;
+  const remoteWorkspace = {
+    supported: false,
+    reason: 'http-api-server-side-tools',
+    runtimeMode: typeof runtime.mode === 'string' ? runtime.mode : '',
+    toolExecution: typeof runtime.tool_execution === 'string' ? runtime.tool_execution : '',
+    featureCount,
+  };
+  const ok = checks.every((c) => c.ok);
+  return {
+    ok, mode: 'http', target: baseUrl, version, modelCount, currentModel, currentProvider,
+    remoteWorkspace, checks,
+    error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || 'probe-failed'),
+  };
+}
+
+async function probeEnvironment(params, request) {
+  const base = readConfig();
+  let cfg = base;
+  if (params && params.config && typeof params.config === 'object') {
+    const checked = validateConfig(Object.assign({}, base, params.config));
+    if (!checked.ok) return { ok: false, error: checked.error, checks: [] };
+    cfg = checked.config;
+  }
+  if (cfg.mode === 'ssh') return probeSsh(cfg);
+  if (cfg.mode === 'http') return probeHttp(cfg, request);
+  return probeLocal(cfg);
+}
+
+function redactSensitiveText(text) {
+  return String(text == null ? '' : text)
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{6,})/g, '[REDACTED]')
+    .replace(/((?:api[_-]?key|token|secret|password|passwd|authorization)["'\s:=]+)([^\s"']+)/gi, '$1[REDACTED]')
+    .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@');
+}
+
+function pluginVersion() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, '..', 'ghost.json'), 'utf8');
+    const data = JSON.parse(raw);
+    return typeof data.version === 'string' ? data.version : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function diagnosticConfig(params) {
+  const base = readConfig();
+  if (!params || !params.config || typeof params.config !== 'object') return { ok: true, cfg: base };
+  const checked = validateConfig(Object.assign({}, base, params.config));
+  if (!checked.ok) return { ok: false, error: checked.error };
+  return { ok: true, cfg: checked.config };
+}
+
+function formatCheckValue(check) {
+  if (!check) return '';
+  if (Array.isArray(check.value)) return check.value.join(', ');
+  if (check.value !== undefined && check.value !== null && check.value !== '') return String(check.value);
+  if (check.path) return String(check.path);
+  return '';
+}
+
+function buildDiagnosticReport(cfg, result) {
+  const lines = [
+    'Hermes Harness diagnostics',
+    'generatedAt: ' + result.generatedAt,
+    'pluginVersion: ' + result.pluginVersion,
+    'mode: ' + cfg.mode,
+    'target: ' + (result.target || ''),
+    'profile: ' + (cfg.profile || 'default'),
+    'sshProfile: ' + (cfg.sshProfile || 'default'),
+    'syncScope: ' + (cfg.syncScope || 'url'),
+    'overall: ' + (result.ok ? 'ok' : 'failed'),
+    'checks:',
+  ];
+  for (const check of result.checks || []) {
+    const parts = [];
+    const value = formatCheckValue(check);
+    if (value) parts.push(value);
+    if (check.selected && check.id === 'profiles') parts.push('selected=' + check.selected);
+    if (!check.ok && check.error) parts.push('error=' + check.error);
+    lines.push('- [' + (check.ok ? 'OK' : 'FAIL') + '] ' + check.id + (parts.length ? ': ' + parts.join(' | ') : ''));
+  }
+  if (result.remoteWorkspace) {
+    const rw = result.remoteWorkspace;
+    lines.push('remoteWorkspace: ' + (rw.supported ? 'supported' : 'not supported') + (rw.reason ? ' (' + rw.reason + ')' : ''));
+  }
+  if (!result.ok && result.error) lines.push('error: ' + result.error);
+  return redactSensitiveText(lines.join('\n') + '\n');
+}
+
+async function runDiagnostics(params, request) {
+  const generatedAt = new Date().toISOString();
+  const version = pluginVersion();
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) {
+    const result = {
+      ok: false, error: resolved.error, checks: [], generatedAt, pluginVersion: version,
+    };
+    return Object.assign(result, { report: buildDiagnosticReport(readConfig(), result) });
+  }
+  const cfg = resolved.cfg;
+  let probe;
+  if (cfg.mode === 'ssh') probe = await probeSsh(cfg);
+  else if (cfg.mode === 'http') probe = await probeHttp(cfg, request);
+  else probe = await probeLocal(cfg);
+  const checks = Array.isArray(probe.checks) ? probe.checks.slice() : [];
+  const target = probe.target || '';
+
+  if (cfg.mode === 'local') {
+    const pf = profileConfigPath(cfg.profile || 'default');
+    try {
+      const st = fs.statSync(pf);
+      if (!st.isFile()) checks.push({ id: 'profileConfig', ok: false, value: pf, error: 'profile-config-not-file' });
+      else {
+        try {
+          fs.accessSync(pf, fs.constants.R_OK | fs.constants.W_OK);
+          checks.push({ id: 'profileConfig', ok: true, value: pf, error: undefined });
+        } catch {
+          checks.push({ id: 'profileConfig', ok: false, value: pf, error: 'profile-config-not-writable' });
+        }
+      }
+    } catch {
+      checks.push({ id: 'profileConfig', ok: false, value: pf, error: 'profile-config-not-found' });
+    }
+  }
+
+  const providerId = String(cfg.cindyProviderId || 'newapi').trim();
+  let lookup = null;
+  try { lookup = readCindyProviderBaseUrl(providerId); }
+  catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+  if (lookup && lookup.ok && lookup.baseUrl) {
+    const count = Array.isArray(lookup.models) ? lookup.models.length : 0;
+    checks.push({ id: 'cindyProvider', ok: true, value: providerId + ' · ' + lookup.baseUrl + ' · ' + count + ' models' });
+  } else {
+    checks.push({
+      id: 'cindyProvider', ok: false, error: (lookup && lookup.error) || 'provider-not-found',
+      message: lookup && lookup.message ? redactSensitiveText(lookup.message) : undefined,
+    });
+  }
+
+  try {
+    const sync = await syncPreview({ providerId, syncScope: cfg.syncScope || 'url' });
+    if (sync && sync.ok) {
+      checks.push({
+        id: 'sync', ok: true,
+        value: 'scope=' + sync.scope + ' changed=' + (sync.changed ? 'yes' : 'no') + ' changes=' + ((sync.changes || []).length),
+      });
+    } else {
+      checks.push({ id: 'sync', ok: false, error: (sync && sync.error) || 'sync-preview-failed' });
+    }
+  } catch (e) {
+    checks.push({ id: 'sync', ok: false, error: short((e && e.message) || e, 200) });
+  }
+
+  try {
+    const models = await listModels(cfg, request);
+    const modelCount = Array.isArray(models) ? models.length : 0;
+    checks.push({
+      id: 'modelDiscovery', ok: modelCount > 0, value: modelCount + ' models',
+      error: modelCount > 0 ? undefined : 'no-models-discovered',
+    });
+  } catch (e) {
+    checks.push({ id: 'modelDiscovery', ok: false, error: short((e && e.message) || e, 200) });
+  }
+
+  checks.push({ id: 'mcp', ok: true, value: 'dedupe + max 16 session MCP servers' });
+
+  const ok = checks.every((c) => c.ok);
+  const result = {
+    ok,
+    mode: cfg.mode,
+    target,
+    generatedAt,
+    pluginVersion: version,
+    checks,
+    remoteWorkspace: probe.remoteWorkspace,
+    error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
+  };
+  result.report = buildDiagnosticReport(cfg, result);
+  return result;
+}
+
+function cleanup() {
+  closeBridge();
+}
+
+process.on('exit', removeRuntimeFile);
+process.on('SIGTERM', () => { cleanup(); process.exit(0); });
+process.on('SIGINT', () => { cleanup(); process.exit(0); });
+
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let req;
+  try { req = JSON.parse(line); } catch { return reply({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+  const id = req && req.id;
+  const params = (req && req.params) || {};
+  const fail = (code, message) => reply({ jsonrpc: '2.0', id, error: { code, message } });
+  if (req.method === 'status') {
+    checkStatus(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'models') {
+    listModels(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'listProfiles') {
+    reply({ jsonrpc: '2.0', id, result: listProfilesResult() });
+    return;
+  }
+  if (req.method === 'probeEnvironment') {
+    probeEnvironment(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200), checks: [] } }));
+    return;
+  }
+  if (req.method === 'runDiagnostics') {
+    runDiagnostics(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200), checks: [] } }));
+    return;
+  }
+  if (req.method === 'getConfig') {
+    reply({ jsonrpc: '2.0', id, result: readConfig() });
+    return;
+  }
+  if (req.method === 'setConfig') {
+    setConfig(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'http/configure') {
+    configureBridge(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'syncProvider') {
+    syncProvider(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+    return;
+  }
+  if (req.method === 'syncPreview') {
+    syncPreview(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+    return;
+  }
+  if (req.method === 'syncFromCindy') {
+    syncFromCindy().then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+    return;
+  }
+  fail(-32601, 'Method not found');
+});

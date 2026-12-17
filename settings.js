@@ -1,0 +1,1127 @@
+/* Hermes Harness settings page. Talks to main.js over BroadcastChannel; main.js asks the
+ * Node worker to validate and save the settings file read by the ACP entry. */
+(function () {
+  'use strict';
+  var CHANNEL = 'hermes-harness';
+  var channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
+  var navLang = (navigator.language || 'en').toLowerCase();
+  var lang = navLang.indexOf('zh') === 0 ? 'zh-CN' : (navLang.indexOf('ja') === 0 ? 'ja' : (navLang.indexOf('ko') === 0 ? 'ko' : 'en'));
+  var $ = function (id) { return document.getElementById(id); };
+  var pending = {};
+  var seq = 0;
+  var tokenSaved = false;
+  var tokenTail = '';
+  var localProfileCache = [];
+  var sshProfileCache = [];
+  var lastDiagnosticReport = '';
+
+  var STR = {
+    'zh-CN': {
+      intro: '配置 Hermes 执行引擎的运行方式和位置。保存后，新任务和下一次引擎检测立即生效。',
+      modeLabel: '运行模式',
+      modeLocal: '本机（运行这台电脑上的 Hermes）',
+      modeSsh: 'SSH（在另一台节点上运行 Hermes）',
+      modeHttp: 'HTTP API（局域网或公网地址）',
+      baseUrlLabel: 'Hermes API 地址',
+      baseUrlPlaceholder: 'https://m.7mars.com',
+      baseUrlHelp: 'Hermes API Server 的根地址，默认请使用 https://；局域网可用 http://，但明文 HTTP 需要额外确认。',
+      insecureText: '当前地址使用明文 HTTP：API Token 会以明文在网络上传输，存在被窃听或篡改的风险。建议改用 HTTPS。',
+      insecureLabel: '我了解明文 HTTP 会暴露 API Token，仍要继续使用这个地址',
+      insecureRequired: '请先勾选明文 HTTP 风险确认，或改用 HTTPS。',
+      tokenLabel: 'API Token',
+      tokenPlaceholder: 'API_SERVER_KEY',
+      tokenHelp: '对应 Hermes 的 API_SERVER_KEY。令牌只交给 Cindy 保险库，不会保存在设置文件或日志里。',
+      tokenSaved: '令牌已保存',
+      tokenNotSaved: '尚未保存令牌',
+      tokenRequired: 'HTTP API 模式需要填写 API Token。',
+      tokenSaveFailed: '保存 API Token 失败。',
+      profileLabel: 'Hermes profile',
+      profileHelp: '本机模式的 profile 名称，对应 ~/.hermes/profiles/<名称>；默认 cindy。',
+      pathLabel: 'hermes 可执行文件路径（可选）',
+      pathHelp: '留空自动查找（~/.local/bin、Homebrew、PATH）。填写绝对路径时，保存前会先运行 hermes --version 验证。',
+      providerLabel: 'Cindy 供应商 ID（同步 base_url）',
+      providerHelp: '插件启动、刷新和定时检查时，会把这个 Cindy 供应商的 baseUrl 同步到 Hermes profile 的 base_url；API key 仍使用 Hermes profile 自己的 .env。默认 newapi。',
+      syncScopeLabel: '同步范围',
+      syncScopeUrl: '仅同步 base_url',
+      syncScopeUrlModels: 'base_url + 模型清单',
+      syncScopeFull: 'base_url + 模型清单 + 默认模型',
+      syncScopeHelp: '控制写回 Hermes profile 的范围：仅地址、地址和模型清单、或再校正默认模型；模型同步会保留仍存在模型的已有配置。',
+      previewSync: '预览同步',
+      previewing: '预览中…',
+      previewFailed: '同步预览失败',
+      previewNoChanges: '没有需要同步的变更。',
+      previewChanged: '将执行以下同步：',
+      previewAdded: '新增',
+      previewRemoved: '移除',
+      previewKept: '保留',
+      previewNoModelsWarning: 'Cindy 供应商未配置可用聊天模型，已跳过模型清单同步。',
+      hostLabel: 'SSH 目标',
+      hostHelp: 'SSH 模式连接的主机，格式 user@host，需已配置免密登录。',
+      cwdLabel: '远程工作目录',
+      cwdHelp: 'SSH 模式下传给 Hermes 的会话工作目录（绝对路径），因为本机项目路径在节点上不存在；留空使用远端默认工作目录。',
+      sshPortLabel: 'SSH 端口',
+      sshPortHelp: '留空使用默认端口（22）或 ~/.ssh/config 中的配置；范围 1–65535。',
+      sshIdentityLabel: 'SSH 私钥文件（可选）',
+      sshIdentityHelp: '本机私钥路径，支持 ~/ 开头或绝对路径；留空使用 ssh-agent / 默认密钥。',
+      sshProxyJumpLabel: '跳板机 / ProxyJump（可选）',
+      sshProxyJumpHelp: '格式 user@host 或 user@host:port，对应 ssh -J；不需要跳板时留空。',
+      sshHermesPathLabel: '远端 hermes 命令路径（可选）',
+      sshHermesPathHelp: '远端节点上 hermes 的路径或命令名，留空默认 hermes。',
+      sshExtraArgsLabel: '额外 SSH 参数（可选，白名单）',
+      sshExtraArgsHelp: '只允许少量安全参数，例如 -4、-6、-C、-q、-v，或 -o ConnectTimeout=10；不支持任意命令或 ProxyCommand。',
+      profileDefault: 'Hermes 默认 profile',
+      sshProfileLabel: 'SSH 远端 profile',
+      sshProfileDefault: '使用远端默认 profile',
+      sshProfileHelp: '选择远端节点上的 Hermes profile；留空使用远端默认配置。',
+      probeEnvironment: '探测环境',
+      probing: '探测中…',
+      probeFailed: '环境探测失败',
+      probeResultTitle: '环境探测结果',
+      probeRemoteWorkspace: '远程工作区',
+      probeSupported: '支持',
+      probeUnsupported: '不支持',
+      probeCheckBaseUrl: 'API 地址',
+      probeCheckToken: 'API Token',
+      probeCheckSecurity: '安全确认',
+      probeCheckHome: '远端 HOME',
+      probeCheckHermes: 'Hermes 版本',
+      probeCheckProfiles: '可用 profile',
+      probeCheckAcp: 'ACP 检查',
+      probeCheckHealth: 'HTTP 健康检查',
+      probeCheckCapabilities: 'HTTP 能力接口',
+      probeCheckModels: '模型目录',
+      diagnosticsButton: '运行体检',
+      diagnosing: '体检中…',
+      diagnosticsFailed: '体检失败',
+      diagnosticsTitle: '体检结果',
+      copyReport: '复制诊断报告',
+      reportCopied: '已复制脱敏诊断报告。',
+      reportCopyFailed: '复制失败，请手动选择报告文本。',
+      probeCheckProfileConfig: 'Profile 配置',
+      probeCheckCindyProvider: 'Cindy 供应商配置',
+      probeCheckSync: 'Provider 同步',
+      probeCheckModelDiscovery: '模型发现',
+      probeCheckMcp: 'MCP 策略',
+      save: '保存',
+      saving: '保存中…',
+      refresh: '重新检测',
+      refreshing: '检测中…',
+      saved: '已保存。',
+      refreshed: '已重新检测。',
+      unavailable: '插件后台未响应。请确认插件已启用后再试。',
+      timeout: '操作超时，请重试。',
+      loadFailed: '读取当前设置失败。',
+      ready: '引擎可用',
+      notReady: '引擎不可用',
+      checking: '检测中…',
+      modelSettingsTitle: '模型与账号',
+      modelSettingsHelp: 'Hermes 的模型、账号用量和显示名由 Hermes profile 自己的配置决定；模型列表可在 Cindy 的模型供应商设置里查看。',
+      openModels: '打开模型供应商设置',
+      openModelsFallback: '请手动打开：设置 → 模型供应商 → Hermes。',
+      syncNever: 'Cindy 供应商配置同步：尚未检查。',
+      syncOk: 'Cindy 供应商配置同步正常',
+      syncFailed: 'Cindy 供应商配置同步失败',
+      foot: '设置保存在本机用户数据目录（macOS: ~/Library/Application Support/cindy-hermes，Linux: ~/.local/share/cindy-hermes，Windows: %APPDATA%\\cindy-hermes），可用 HERMES_HARNESS_DATA_DIR 覆盖，不包含任何密钥。',
+      errors: {
+        'invalid-mode': '运行模式无效。',
+        'invalid-profile': 'profile 名称只能包含字母、数字、点、下划线和连字符。',
+        'invalid-hermesPath': 'hermes 路径必须是绝对路径。',
+        'invalid-cindyProviderId': 'Cindy 供应商 ID 只能包含字母、数字、点、下划线和连字符。',
+        'invalid-syncScope': '同步范围无效。',
+        'invalid-sshProfile': 'SSH 远端 profile 名称只能包含字母、数字、点、下划线和连字符。',
+        'sync-preview-failed': '同步预览失败。',
+        'invalid-sshHost': 'SSH 目标格式应为 user@host。',
+        'invalid-sshCwd': '远程工作目录必须是以 / 开头的绝对路径。',
+        'invalid-sshPort': 'SSH 端口必须是 1–65535 的数字。',
+        'invalid-sshIdentityFile': 'SSH 私钥必须是绝对路径或以 ~/ 开头。',
+        'invalid-sshProxyJump': 'ProxyJump 格式应为 user@host 或 user@host:port。',
+        'invalid-sshHermesPath': '远端 hermes 命令路径包含不支持的字符。',
+        'invalid-sshExtraArgs': '额外 SSH 参数不在白名单内，仅支持 -4/-6/-C/-q/-v 及受限的 -o 选项。',
+        'invalid-baseUrl': 'API 地址必须是有效的 http/https 根地址，不能带账号、查询参数或片段。',
+        'insecure-http-unconfirmed': '明文 HTTP 地址需要勾选风险确认后才能保存。',
+        'hermes-path-not-executable': '指定的 hermes 文件不存在或没有执行权限。',
+        'hermes-path-not-runnable': '指定的 hermes 无法运行（hermes --version 失败）。',
+        'invalid-config': '设置内容无效。',
+        'worker-failed': '插件后台请求失败。',
+      },
+      models: function (n) { return n + ' 个模型'; },
+    },
+    en: {
+      intro: 'Configure how and where the Hermes engine runs. Saved settings apply to new tasks and the next engine check.',
+      modeLabel: 'Run mode',
+      modeLocal: 'Local (Hermes on this computer)',
+      modeSsh: 'SSH (Hermes on another node)',
+      modeHttp: 'HTTP API (LAN or public address)',
+      baseUrlLabel: 'Hermes API base URL',
+      baseUrlPlaceholder: 'https://m.7mars.com',
+      baseUrlHelp: 'Root URL of a Hermes API Server. Use https:// by default; plain http:// works on a LAN but requires an explicit risk confirmation.',
+      insecureText: 'This address uses plaintext HTTP: the API Token will be sent unencrypted over the network and could be observed or tampered with. HTTPS is strongly recommended.',
+      insecureLabel: 'I understand that plaintext HTTP exposes the API Token and want to continue',
+      insecureRequired: 'Please confirm the plaintext HTTP risk first, or switch to HTTPS.',
+      tokenLabel: 'API Token',
+      tokenPlaceholder: 'API_SERVER_KEY',
+      tokenHelp: 'Corresponds to Hermes API_SERVER_KEY. The token is stored in Cindy’s secret vault, never in the settings file or logs.',
+      tokenSaved: 'Token saved',
+      tokenNotSaved: 'Token not saved',
+      tokenRequired: 'HTTP API mode requires an API Token.',
+      tokenSaveFailed: 'Could not save the API Token.',
+      profileLabel: 'Hermes profile',
+      profileHelp: 'Profile name for local mode, matching ~/.hermes/profiles/<name>; defaults to cindy.',
+      pathLabel: 'hermes executable path (optional)',
+      pathHelp: 'Leave blank to search automatically (~/.local/bin, Homebrew, PATH). An absolute path is checked with hermes --version before saving.',
+      providerLabel: 'Cindy provider ID (base_url sync)',
+      providerHelp: 'On startup, refresh and a periodic check, the plugin syncs this Cindy provider baseUrl into the Hermes profile base_url; API keys still come from the Hermes profile .env. Defaults to newapi.',
+      syncScopeLabel: 'Sync scope',
+      syncScopeUrl: 'Only base_url',
+      syncScopeUrlModels: 'base_url + model list',
+      syncScopeFull: 'base_url + model list + default model',
+      syncScopeHelp: 'Controls what is written back to the Hermes profile: URL only, URL and model list, or also reconcile the default model. Existing model metadata is preserved for models still present.',
+      previewSync: 'Preview sync',
+      previewing: 'Previewing…',
+      previewFailed: 'Sync preview failed',
+      previewNoChanges: 'No changes to sync.',
+      previewChanged: 'Sync will apply:',
+      previewAdded: 'added',
+      previewRemoved: 'removed',
+      previewKept: 'kept',
+      previewNoModelsWarning: 'The Cindy provider has no usable chat models; model list sync was skipped.',
+      hostLabel: 'SSH target',
+      hostHelp: 'Host for SSH mode in user@host form; key-based (passwordless) login is required.',
+      cwdLabel: 'Remote working directory',
+      cwdHelp: 'Session working directory passed to Hermes in SSH mode (absolute path), since local project paths do not exist on the node; leave blank to use the remote default directory.',
+      sshPortLabel: 'SSH port',
+      sshPortHelp: 'Leave blank for the default port (22) or ~/.ssh/config; must be 1–65535.',
+      sshIdentityLabel: 'SSH identity file (optional)',
+      sshIdentityHelp: 'Local private key path, absolute or starting with ~/; leave blank to use ssh-agent / default keys.',
+      sshProxyJumpLabel: 'ProxyJump / bastion (optional)',
+      sshProxyJumpHelp: 'Format user@host or user@host:port, passed to ssh -J; leave blank when no jump host is needed.',
+      sshHermesPathLabel: 'Remote hermes command path (optional)',
+      sshHermesPathHelp: 'Path or command name of hermes on the remote node; defaults to hermes.',
+      sshExtraArgsLabel: 'Extra SSH arguments (optional, whitelisted)',
+      sshExtraArgsHelp: 'Only a small safe set is accepted, e.g. -4, -6, -C, -q, -v, or -o ConnectTimeout=10; arbitrary commands and ProxyCommand are rejected.',
+      profileDefault: 'Hermes default profile',
+      sshProfileLabel: 'SSH remote profile',
+      sshProfileDefault: 'Use remote default profile',
+      sshProfileHelp: 'Hermes profile on the remote node; leave blank to use the remote default.',
+      probeEnvironment: 'Probe environment',
+      probing: 'Probing…',
+      probeFailed: 'Environment probe failed',
+      probeResultTitle: 'Environment probe result',
+      probeRemoteWorkspace: 'Remote workspace',
+      probeSupported: 'supported',
+      probeUnsupported: 'not supported',
+      probeCheckBaseUrl: 'API base URL',
+      probeCheckToken: 'API Token',
+      probeCheckSecurity: 'Security confirmation',
+      probeCheckHome: 'Remote HOME',
+      probeCheckHermes: 'Hermes version',
+      probeCheckProfiles: 'Profiles',
+      probeCheckAcp: 'ACP check',
+      probeCheckHealth: 'HTTP health',
+      probeCheckCapabilities: 'HTTP capabilities',
+      probeCheckModels: 'Model catalog',
+      diagnosticsButton: 'Run diagnostics',
+      diagnosing: 'Running diagnostics…',
+      diagnosticsFailed: 'Diagnostics failed',
+      diagnosticsTitle: 'Diagnostics result',
+      copyReport: 'Copy diagnostic report',
+      reportCopied: 'Redacted diagnostic report copied.',
+      reportCopyFailed: 'Copy failed; select the report text manually.',
+      probeCheckProfileConfig: 'Profile config',
+      probeCheckCindyProvider: 'Cindy provider config',
+      probeCheckSync: 'Provider sync',
+      probeCheckModelDiscovery: 'Model discovery',
+      probeCheckMcp: 'MCP policy',
+      save: 'Save',
+      saving: 'Saving…',
+      refresh: 'Check again',
+      refreshing: 'Checking…',
+      saved: 'Saved.',
+      refreshed: 'Checked again.',
+      unavailable: 'The plugin background is not responding. Make sure the plugin is enabled and try again.',
+      timeout: 'The operation timed out. Try again.',
+      loadFailed: 'Could not read the current settings.',
+      ready: 'Engine ready',
+      notReady: 'Engine unavailable',
+      checking: 'Checking…',
+      modelSettingsTitle: 'Models and accounts',
+      modelSettingsHelp: 'Models, usage and display name come from the Hermes profile itself. The model list is managed in Cindy’s model provider settings.',
+      openModels: 'Open model provider settings',
+      openModelsFallback: 'Open it manually: Settings → Model Providers → Hermes.',
+      syncNever: 'Cindy provider config sync: not checked yet.',
+      syncOk: 'Cindy provider config sync OK',
+      syncFailed: 'Cindy provider config sync failed',
+      foot: 'Settings are stored in the user data directory (macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes), overridable with HERMES_HARNESS_DATA_DIR, and contain no secrets.',
+      errors: {
+        'invalid-mode': 'Invalid run mode.',
+        'invalid-profile': 'Profile names may only contain letters, digits, dots, underscores and hyphens.',
+        'invalid-hermesPath': 'The hermes path must be absolute.',
+        'invalid-cindyProviderId': 'The Cindy provider ID may only contain letters, digits, dots, underscores and hyphens.',
+        'invalid-syncScope': 'Invalid sync scope.',
+        'invalid-sshProfile': 'SSH remote profile names may only contain letters, digits, dots, underscores and hyphens.',
+        'sync-preview-failed': 'Sync preview failed.',
+        'invalid-sshHost': 'SSH target must be in user@host form.',
+        'invalid-sshCwd': 'Remote working directory must be an absolute path starting with /.',
+        'invalid-sshPort': 'SSH port must be a number between 1 and 65535.',
+        'invalid-sshIdentityFile': 'SSH identity file must be an absolute path or start with ~/.',
+        'invalid-sshProxyJump': 'ProxyJump must be user@host or user@host:port.',
+        'invalid-sshHermesPath': 'The remote hermes path contains unsupported characters.',
+        'invalid-sshExtraArgs': 'Extra SSH arguments are not in the whitelist; only -4/-6/-C/-q/-v and restricted -o options are accepted.',
+        'invalid-baseUrl': 'The API base URL must be a valid http/https root URL without credentials, query or fragment.',
+        'insecure-http-unconfirmed': 'A plaintext HTTP URL requires the risk confirmation checkbox before saving.',
+        'hermes-path-not-executable': 'The chosen hermes file does not exist or is not executable.',
+        'hermes-path-not-runnable': 'The chosen hermes could not run (hermes --version failed).',
+        'invalid-config': 'The settings are invalid.',
+        'worker-failed': 'The plugin background request failed.',
+      },
+      models: function (n) { return n + ' models'; },
+    },
+    ja: {
+      intro: 'Hermes 実行エンジンの実行方法と場所を設定します。保存した設定は新しいタスクと次回のエンジン確認から反映されます。',
+      modeLabel: '実行モード',
+      modeLocal: 'ローカル（このコンピューターの Hermes）',
+      modeSsh: 'SSH（別のノード上の Hermes）',
+      modeHttp: 'HTTP API（LAN または公開アドレス）',
+      baseUrlLabel: 'Hermes API ベース URL',
+      baseUrlPlaceholder: 'https://m.7mars.com',
+      baseUrlHelp: 'Hermes API Server のルート URL。通常は https:// を使用してください。LAN では http:// も利用できますが、平文 HTTP には明示的なリスク確認が必要です。',
+      insecureText: 'このアドレスは平文 HTTP です。API トークンが暗号化されずに送信され、傍受や改ざんの危険があります。HTTPS を強く推奨します。',
+      insecureLabel: '平文 HTTP が API トークンを露出することを理解し、このまま使用します',
+      insecureRequired: '先に平文 HTTP のリスク確認にチェックを入れるか、HTTPS に切り替えてください。',
+      tokenLabel: 'API トークン',
+      tokenPlaceholder: 'API_SERVER_KEY',
+      tokenHelp: 'Hermes の API_SERVER_KEY に対応します。トークンは Cindy のシークレット保管庫のみに保存され、設定ファイルやログには残りません。',
+      tokenSaved: 'トークン保存済み',
+      tokenNotSaved: 'トークン未保存',
+      tokenRequired: 'HTTP API モードには API トークンが必要です。',
+      tokenSaveFailed: 'API トークンの保存に失敗しました。',
+      profileLabel: 'Hermes プロファイル',
+      profileHelp: 'ローカルモードのプロファイル名（~/.hermes/profiles/<name>）。既定は cindy です。',
+      pathLabel: 'hermes 実行ファイルパス（任意）',
+      pathHelp: '空欄なら自動検索します（~/.local/bin、Homebrew、PATH）。絶対パスを指定すると保存前に hermes --version で確認します。',
+      providerLabel: 'Cindy プロバイダー ID（base_url 同期）',
+      providerHelp: '起動時、更新時、定期チェック時に、この Cindy プロバイダーの baseUrl を Hermes プロファイルの base_url に同期します。API キーは Hermes プロファイル自身の .env を使用します。既定は newapi です。',
+      syncScopeLabel: '同期スコープ',
+      syncScopeUrl: 'base_url のみ同期',
+      syncScopeUrlModels: 'base_url + モデル一覧',
+      syncScopeFull: 'base_url + モデル一覧 + デフォルトモデル',
+      syncScopeHelp: 'Hermes プロファイルへ書き戻す範囲を制御します。URL のみ、URL とモデル一覧、またはデフォルトモデルの補正も行います。残存モデルの既存設定は保持されます。',
+      previewSync: '同期プレビュー',
+      previewing: 'プレビュー中…',
+      previewFailed: '同期プレビューに失敗しました',
+      previewNoChanges: '同期する変更はありません。',
+      previewChanged: '次の同期を適用します:',
+      previewAdded: '追加',
+      previewRemoved: '削除',
+      previewKept: '維持',
+      previewNoModelsWarning: 'Cindy プロバイダーに使用可能なチャットモデルがないため、モデル一覧の同期をスキップしました。',
+      hostLabel: 'SSH ターゲット',
+      hostHelp: 'SSH モードの接続先（user@host 形式）。鍵などによるパスワードなしログインが必要です。',
+      cwdLabel: 'リモート作業ディレクトリ',
+      cwdHelp: 'SSH モードで Hermes に渡すセッション作業ディレクトリ（絶対パス）。ローカルのプロジェクトパスは存在しないため指定します。空欄ならリモートの既定ディレクトリを使用します。',
+      sshPortLabel: 'SSH ポート',
+      sshPortHelp: '空欄なら既定ポート（22）または ~/.ssh/config を使用します。1–65535 の範囲です。',
+      sshIdentityLabel: 'SSH 秘密鍵ファイル（任意）',
+      sshIdentityHelp: 'ローカルの秘密鍵パス。絶対パスまたは ~/ で始まるパス。空欄なら ssh-agent や既定の鍵を使用します。',
+      sshProxyJumpLabel: '踏み台 / ProxyJump（任意）',
+      sshProxyJumpHelp: 'user@host または user@host:port 形式で ssh -J に渡します。不要なら空欄にしてください。',
+      sshHermesPathLabel: 'リモート hermes コマンドパス（任意）',
+      sshHermesPathHelp: 'リモートノード上の hermes のパスまたはコマンド名。空欄なら hermes を使用します。',
+      sshExtraArgsLabel: '追加 SSH 引数（任意・ホワイトリスト）',
+      sshExtraArgsHelp: '-4、-6、-C、-q、-v や -o ConnectTimeout=10 など限られた安全な引数のみ指定できます。任意のコマンドや ProxyCommand は拒否されます。',
+      profileDefault: 'Hermes デフォルトプロファイル',
+      sshProfileLabel: 'SSH リモートプロファイル',
+      sshProfileDefault: 'リモートのデフォルトプロファイルを使用',
+      sshProfileHelp: 'リモートノード上の Hermes プロファイル。空欄ならリモートのデフォルト設定を使用します。',
+      probeEnvironment: '環境を確認',
+      probing: '確認中…',
+      probeFailed: '環境確認に失敗しました',
+      probeResultTitle: '環境確認結果',
+      probeRemoteWorkspace: 'リモートワークスペース',
+      probeSupported: '対応',
+      probeUnsupported: '非対応',
+      probeCheckBaseUrl: 'API ベース URL',
+      probeCheckToken: 'API トークン',
+      probeCheckSecurity: 'セキュリティ確認',
+      probeCheckHome: 'リモート HOME',
+      probeCheckHermes: 'Hermes バージョン',
+      probeCheckProfiles: '利用可能なプロファイル',
+      probeCheckAcp: 'ACP チェック',
+      probeCheckHealth: 'HTTP ヘルスチェック',
+      probeCheckCapabilities: 'HTTP 機能エンドポイント',
+      probeCheckModels: 'モデルカタログ',
+      diagnosticsButton: '診断を実行',
+      diagnosing: '診断中…',
+      diagnosticsFailed: '診断に失敗しました',
+      diagnosticsTitle: '診断結果',
+      copyReport: '診断レポートをコピー',
+      reportCopied: '機密情報を除いた診断レポートをコピーしました。',
+      reportCopyFailed: 'コピーに失敗しました。レポートを手動で選択してください。',
+      probeCheckProfileConfig: 'プロファイル設定',
+      probeCheckCindyProvider: 'Cindy プロバイダー設定',
+      probeCheckSync: 'プロバイダー同期',
+      probeCheckModelDiscovery: 'モデル検出',
+      probeCheckMcp: 'MCP ポリシー',
+      save: '保存',
+      saving: '保存中…',
+      refresh: '再確認',
+      refreshing: '確認中…',
+      saved: '保存しました。',
+      refreshed: '再確認しました。',
+      unavailable: 'プラグインのバックグラウンドが応答しません。プラグインが有効か確認して再試行してください。',
+      timeout: '操作がタイムアウトしました。再試行してください。',
+      loadFailed: '現在の設定を読み込めませんでした。',
+      ready: 'エンジン利用可能',
+      notReady: 'エンジン利用不可',
+      checking: '確認中…',
+      modelSettingsTitle: 'モデルとアカウント',
+      modelSettingsHelp: 'モデル、使用量、表示名は Hermes プロファイル自身の設定から取得されます。モデル一覧は Cindy のモデルプロバイダー設定で管理されます。',
+      openModels: 'モデルプロバイダー設定を開く',
+      openModelsFallback: '手動で開く: 設定 → モデルプロバイダー → Hermes。',
+      syncNever: 'Cindy プロバイダー設定の同期: 未確認。',
+      syncOk: 'Cindy プロバイダー設定の同期は正常です',
+      syncFailed: 'Cindy プロバイダー設定の同期に失敗しました',
+      foot: '設定はユーザーデータディレクトリ（macOS: ~/Library/Application Support/cindy-hermes、Linux: ~/.local/share/cindy-hermes、Windows: %APPDATA%\\cindy-hermes）に保存され、HERMES_HARNESS_DATA_DIR で上書きできます。シークレットは含まれません。',
+      errors: {
+        'invalid-mode': '実行モードが無効です。',
+        'invalid-profile': 'プロファイル名は英字、数字、ドット、アンダースコア、ハイフンのみ使用できます。',
+        'invalid-hermesPath': 'hermes のパスは絶対パスである必要があります。',
+        'invalid-cindyProviderId': 'Cindy プロバイダー ID は英字、数字、ドット、アンダースコア、ハイフンのみ使用できます。',
+        'invalid-syncScope': '同期スコープが無効です。',
+        'invalid-sshProfile': 'SSH リモートプロファイル名は英字、数字、ドット、アンダースコア、ハイフンのみ使用できます。',
+        'sync-preview-failed': '同期プレビューに失敗しました。',
+        'invalid-sshHost': 'SSH ターゲットは user@host 形式で入力してください。',
+        'invalid-sshCwd': 'リモート作業ディレクトリは / で始まる絶対パスである必要があります。',
+        'invalid-sshPort': 'SSH ポートは 1–65535 の数字で入力してください。',
+        'invalid-sshIdentityFile': 'SSH 秘密鍵は絶対パスまたは ~/ で始まるパスである必要があります。',
+        'invalid-sshProxyJump': 'ProxyJump は user@host または user@host:port 形式で入力してください。',
+        'invalid-sshHermesPath': 'リモート hermes のパスに使用できない文字が含まれています。',
+        'invalid-sshExtraArgs': '追加 SSH 引数がホワイトリストにありません。-4/-6/-C/-q/-v と限定的な -o オプションのみ使用できます。',
+        'invalid-baseUrl': 'API ベース URL は認証情報、クエリ、フラグメントを含まない有効な http/https ルート URL である必要があります。',
+        'insecure-http-unconfirmed': '平文 HTTP の URL を保存するにはリスク確認のチェックが必要です。',
+        'hermes-path-not-executable': '指定した hermes ファイルが存在しないか、実行権限がありません。',
+        'hermes-path-not-runnable': '指定した hermes を実行できませんでした（hermes --version が失敗）。',
+        'invalid-config': '設定が無効です。',
+        'worker-failed': 'プラグインのバックグラウンドリクエストに失敗しました。',
+      },
+      models: function (n) { return n + ' 個のモデル'; },
+    },
+    ko: {
+      intro: 'Hermes 실행 엔진이 실행되는 방식과 위치를 설정합니다. 저장된 설정은 새 작업과 다음 엔진 확인부터 적용됩니다.',
+      modeLabel: '실행 모드',
+      modeLocal: '로컬(이 컴퓨터의 Hermes)',
+      modeSsh: 'SSH(다른 노드의 Hermes)',
+      modeHttp: 'HTTP API(LAN 또는 공개 주소)',
+      baseUrlLabel: 'Hermes API 기본 URL',
+      baseUrlPlaceholder: 'https://m.7mars.com',
+      baseUrlHelp: 'Hermes API Server의 루트 URL입니다. 기본적으로 https://를 사용하세요. LAN에서는 http://도 가능하지만 평문 HTTP는 명시적인 위험 확인이 필요합니다.',
+      insecureText: '이 주소는 평문 HTTP입니다. API 토큰이 암호화되지 않고 전송되어 도청 또는 변조될 수 있습니다. HTTPS를 강력히 권장합니다.',
+      insecureLabel: '평문 HTTP가 API 토큰을 노출함을 이해하며 계속 사용합니다',
+      insecureRequired: '먼저 평문 HTTP 위험 확인을 선택하거나 HTTPS로 전환하세요.',
+      tokenLabel: 'API 토큰',
+      tokenPlaceholder: 'API_SERVER_KEY',
+      tokenHelp: 'Hermes의 API_SERVER_KEY에 해당합니다. 토큰은 Cindy 보안 저장소에만 저장되며 설정 파일이나 로그에 남지 않습니다.',
+      tokenSaved: '토큰 저장됨',
+      tokenNotSaved: '토큰 저장 안 됨',
+      tokenRequired: 'HTTP API 모드에는 API 토큰이 필요합니다.',
+      tokenSaveFailed: 'API 토큰을 저장하지 못했습니다.',
+      profileLabel: 'Hermes 프로필',
+      profileHelp: '로컬 모드의 프로필 이름(~/.hermes/profiles/<name>). 기본값은 cindy입니다.',
+      pathLabel: 'hermes 실행 파일 경로(선택)',
+      pathHelp: '비워 두면 자동 검색합니다(~/.local/bin, Homebrew, PATH). 절대 경로를 입력하면 저장 전에 hermes --version으로 확인합니다.',
+      providerLabel: 'Cindy 공급자 ID(base_url 동기화)',
+      providerHelp: '시작, 새로고침, 주기적 확인 시 이 Cindy 공급자의 baseUrl을 Hermes 프로필 base_url로 동기화합니다. API 키는 Hermes 프로필 자체의 .env를 사용합니다. 기본값은 newapi입니다.',
+      syncScopeLabel: '동기화 범위',
+      syncScopeUrl: 'base_url만 동기화',
+      syncScopeUrlModels: 'base_url + 모델 목록',
+      syncScopeFull: 'base_url + 모델 목록 + 기본 모델',
+      syncScopeHelp: 'Hermes 프로필에 기록할 범위를 제어합니다. URL만, URL과 모델 목록, 또는 기본 모델 보정까지 수행합니다. 남아 있는 모델의 기존 설정은 유지됩니다.',
+      previewSync: '동기화 미리보기',
+      previewing: '미리보기 중…',
+      previewFailed: '동기화 미리보기 실패',
+      previewNoChanges: '동기화할 변경 사항이 없습니다.',
+      previewChanged: '다음 동기화가 적용됩니다:',
+      previewAdded: '추가',
+      previewRemoved: '제거',
+      previewKept: '유지',
+      previewNoModelsWarning: 'Cindy 공급자에 사용 가능한 채팅 모델이 없어 모델 목록 동기화를 건너뛰었습니다.',
+      hostLabel: 'SSH 대상',
+      hostHelp: 'SSH 모드의 접속 대상(user@host 형식). 키 기반(비밀번호 없는) 로그인이 필요합니다.',
+      cwdLabel: '원격 작업 디렉터리',
+      cwdHelp: 'SSH 모드에서 Hermes에 전달할 세션 작업 디렉터리(절대 경로). 로컬 프로젝트 경로가 노드에 없기 때문에 지정합니다. 비워 두면 원격 기본 디렉터리를 사용합니다.',
+      sshPortLabel: 'SSH 포트',
+      sshPortHelp: '비워 두면 기본 포트(22) 또는 ~/.ssh/config를 사용합니다. 범위는 1–65535입니다.',
+      sshIdentityLabel: 'SSH 개인 키 파일(선택)',
+      sshIdentityHelp: '로컬 개인 키 경로. 절대 경로 또는 ~/로 시작하는 경로를 지원합니다. 비워 두면 ssh-agent 또는 기본 키를 사용합니다.',
+      sshProxyJumpLabel: '점프 호스트 / ProxyJump(선택)',
+      sshProxyJumpHelp: 'user@host 또는 user@host:port 형식으로 ssh -J에 전달합니다. 필요 없으면 비워 두세요.',
+      sshHermesPathLabel: '원격 hermes 명령 경로(선택)',
+      sshHermesPathHelp: '원격 노드의 hermes 경로 또는 명령 이름입니다. 비워 두면 hermes를 사용합니다.',
+      sshExtraArgsLabel: '추가 SSH 인수(선택, 허용 목록)',
+      sshExtraArgsHelp: '-4, -6, -C, -q, -v 또는 -o ConnectTimeout=10 같은 제한된 안전 인수만 허용됩니다. 임의 명령이나 ProxyCommand는 거부됩니다.',
+      profileDefault: 'Hermes 기본 프로필',
+      sshProfileLabel: 'SSH 원격 프로필',
+      sshProfileDefault: '원격 기본 프로필 사용',
+      sshProfileHelp: '원격 노드의 Hermes 프로필입니다. 비워 두면 원격 기본 설정을 사용합니다.',
+      probeEnvironment: '환경 확인',
+      probing: '확인 중…',
+      probeFailed: '환경 확인 실패',
+      probeResultTitle: '환경 확인 결과',
+      probeRemoteWorkspace: '원격 작업 공간',
+      probeSupported: '지원',
+      probeUnsupported: '지원 안 함',
+      probeCheckBaseUrl: 'API 기본 URL',
+      probeCheckToken: 'API 토큰',
+      probeCheckSecurity: '보안 확인',
+      probeCheckHome: '원격 HOME',
+      probeCheckHermes: 'Hermes 버전',
+      probeCheckProfiles: '사용 가능한 프로필',
+      probeCheckAcp: 'ACP 확인',
+      probeCheckHealth: 'HTTP 상태 확인',
+      probeCheckCapabilities: 'HTTP 기능 엔드포인트',
+      probeCheckModels: '모델 카탈로그',
+      diagnosticsButton: '진단 실행',
+      diagnosing: '진단 중…',
+      diagnosticsFailed: '진단 실패',
+      diagnosticsTitle: '진단 결과',
+      copyReport: '진단 보고서 복사',
+      reportCopied: '민감 정보를 제거한 진단 보고서를 복사했습니다.',
+      reportCopyFailed: '복사하지 못했습니다. 보고서를 직접 선택하세요.',
+      probeCheckProfileConfig: '프로필 설정',
+      probeCheckCindyProvider: 'Cindy 공급자 설정',
+      probeCheckSync: '공급자 동기화',
+      probeCheckModelDiscovery: '모델 검색',
+      probeCheckMcp: 'MCP 정책',
+      save: '저장',
+      saving: '저장 중…',
+      refresh: '다시 확인',
+      refreshing: '확인 중…',
+      saved: '저장되었습니다.',
+      refreshed: '다시 확인했습니다.',
+      unavailable: '플러그인 백그라운드가 응답하지 않습니다. 플러그인이 활성화되어 있는지 확인한 후 다시 시도하세요.',
+      timeout: '작업 시간이 초과되었습니다. 다시 시도하세요.',
+      loadFailed: '현재 설정을 읽지 못했습니다.',
+      ready: '엔진 사용 가능',
+      notReady: '엔진 사용 불가',
+      checking: '확인 중…',
+      modelSettingsTitle: '모델 및 계정',
+      modelSettingsHelp: '모델, 사용량, 표시 이름은 Hermes 프로필 자체 설정에서 가져옵니다. 모델 목록은 Cindy의 모델 공급자 설정에서 관리됩니다.',
+      openModels: '모델 공급자 설정 열기',
+      openModelsFallback: '직접 열기: 설정 → 모델 공급자 → Hermes.',
+      syncNever: 'Cindy 공급자 설정 동기화: 아직 확인하지 않음.',
+      syncOk: 'Cindy 공급자 설정 동기화 정상',
+      syncFailed: 'Cindy 공급자 설정 동기화 실패',
+      foot: '설정은 사용자 데이터 디렉터리(macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes)에 저장되며 HERMES_HARNESS_DATA_DIR로 재정의할 수 있습니다. 비밀 정보는 포함되지 않습니다.',
+      errors: {
+        'invalid-mode': '실행 모드가 올바르지 않습니다.',
+        'invalid-profile': '프로필 이름은 영문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.',
+        'invalid-hermesPath': 'hermes 경로는 절대 경로여야 합니다.',
+        'invalid-cindyProviderId': 'Cindy 공급자 ID는 영문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.',
+        'invalid-syncScope': '동기화 범위가 올바르지 않습니다.',
+        'invalid-sshProfile': 'SSH 원격 프로필 이름은 영문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.',
+        'sync-preview-failed': '동기화 미리보기 실패.',
+        'invalid-sshHost': 'SSH 대상은 user@host 형식이어야 합니다.',
+        'invalid-sshCwd': '원격 작업 디렉터리는 /로 시작하는 절대 경로여야 합니다.',
+        'invalid-sshPort': 'SSH 포트는 1–65535 사이의 숫자여야 합니다.',
+        'invalid-sshIdentityFile': 'SSH 개인 키는 절대 경로이거나 ~/로 시작해야 합니다.',
+        'invalid-sshProxyJump': 'ProxyJump는 user@host 또는 user@host:port 형식이어야 합니다.',
+        'invalid-sshHermesPath': '원격 hermes 경로에 지원되지 않는 문자가 있습니다.',
+        'invalid-sshExtraArgs': '추가 SSH 인수가 허용 목록에 없습니다. -4/-6/-C/-q/-v 및 제한된 -o 옵션만 사용할 수 있습니다.',
+        'invalid-baseUrl': 'API 기본 URL은 자격 증명, 쿼리, 조각 없이 유효한 http/https 루트 URL이어야 합니다.',
+        'insecure-http-unconfirmed': '평문 HTTP URL을 저장하려면 위험 확인을 선택해야 합니다.',
+        'hermes-path-not-executable': '지정한 hermes 파일이 없거나 실행 권한이 없습니다.',
+        'hermes-path-not-runnable': '지정한 hermes를 실행할 수 없습니다(hermes --version 실패).',
+        'invalid-config': '설정 내용이 올바르지 않습니다.',
+        'worker-failed': '플러그인 백그라운드 요청에 실패했습니다.',
+      },
+      models: function (n) { return n + '개 모델'; },
+    },
+  };
+  var t = STR[lang] || STR.en;
+
+  function applyText() {
+    document.documentElement.lang = lang;
+    $('title').textContent = 'Hermes Harness';
+    $('intro').textContent = t.intro;
+    $('mode-label').textContent = t.modeLabel;
+    $('mode').options[0].textContent = t.modeLocal;
+    $('mode').options[1].textContent = t.modeSsh;
+    $('mode').options[2].textContent = t.modeHttp;
+    $('base-url-label').textContent = t.baseUrlLabel;
+    $('base-url').placeholder = t.baseUrlPlaceholder;
+    $('base-url-help').textContent = t.baseUrlHelp;
+    $('insecure-text').textContent = t.insecureText;
+    $('insecure-label').textContent = t.insecureLabel;
+    $('token-label').textContent = t.tokenLabel;
+    $('api-token').placeholder = t.tokenPlaceholder;
+    $('token-help').textContent = t.tokenHelp;
+    $('profile-label').textContent = t.profileLabel;
+    $('profile-help').textContent = t.profileHelp;
+    $('path-label').textContent = t.pathLabel;
+    $('path-help').textContent = t.pathHelp;
+    $('provider-label').textContent = t.providerLabel;
+    $('provider-help').textContent = t.providerHelp;
+    $('sync-scope-label').textContent = t.syncScopeLabel;
+    $('sync-scope').options[0].textContent = t.syncScopeUrl;
+    $('sync-scope').options[1].textContent = t.syncScopeUrlModels;
+    $('sync-scope').options[2].textContent = t.syncScopeFull;
+    $('sync-scope-help').textContent = t.syncScopeHelp;
+    $('sync-preview-btn').textContent = t.previewSync;
+    $('host-label').textContent = t.hostLabel;
+    $('host-help').textContent = t.hostHelp;
+    $('cwd-label').textContent = t.cwdLabel;
+    $('cwd-help').textContent = t.cwdHelp;
+    $('ssh-port-label').textContent = t.sshPortLabel;
+    $('ssh-port-help').textContent = t.sshPortHelp;
+    $('ssh-identity-label').textContent = t.sshIdentityLabel;
+    $('ssh-identity-help').textContent = t.sshIdentityHelp;
+    $('ssh-proxy-jump-label').textContent = t.sshProxyJumpLabel;
+    $('ssh-proxy-jump-help').textContent = t.sshProxyJumpHelp;
+    $('ssh-hermes-path-label').textContent = t.sshHermesPathLabel;
+    $('ssh-hermes-path-help').textContent = t.sshHermesPathHelp;
+    $('ssh-extra-args-label').textContent = t.sshExtraArgsLabel;
+    $('ssh-extra-args-help').textContent = t.sshExtraArgsHelp;
+    $('ssh-profile-label').textContent = t.sshProfileLabel;
+    $('ssh-profile-help').textContent = t.sshProfileHelp;
+    $('probe-btn').textContent = t.probeEnvironment;
+    $('diagnostics-btn').textContent = t.diagnosticsButton;
+    $('copy-report-btn').textContent = t.copyReport;
+    fillProfileSelect($('profile').value || 'cindy');
+    fillSshProfileSelect($('ssh-profile').value || '');
+    $('save').textContent = t.save;
+    $('refresh').textContent = t.refresh;
+    $('models-title').textContent = t.modelSettingsTitle;
+    $('models-help').textContent = t.modelSettingsHelp;
+    $('open-models').textContent = t.openModels;
+    $('foot').textContent = t.foot;
+    $('status-badge').textContent = '—';
+    $('sync-status').textContent = t.syncNever;
+    updateTokenStatus();
+  }
+
+  function setMessage(text, tone) {
+    var el = $('message');
+    el.textContent = text || '';
+    el.hidden = !text;
+    if (tone) el.setAttribute('data-tone', tone); else el.removeAttribute('data-tone');
+  }
+
+  function errorText(code) {
+    return t.errors[code] || code || 'Error';
+  }
+
+  function request(type, payload, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!channel) { reject(new Error('broadcast-unavailable')); return; }
+      var reqId = 'r' + (++seq) + '-' + Date.now();
+      var timer = setTimeout(function () {
+        delete pending[reqId];
+        reject(new Error('timeout'));
+      }, timeoutMs || 15000);
+      pending[reqId] = { resolve: resolve, reject: reject, timer: timer };
+      channel.postMessage(Object.assign({ type: type, reqId: reqId }, payload || {}));
+    });
+  }
+
+  if (channel) {
+    channel.onmessage = function (event) {
+      var msg = event && event.data;
+      if (!msg || typeof msg.reqId !== 'string') return;
+      var waiter = pending[msg.reqId];
+      if (!waiter) return;
+      delete pending[msg.reqId];
+      clearTimeout(waiter.timer);
+      waiter.resolve(msg);
+    };
+  }
+
+  function updateInsecureWarning() {
+    var plain = $('mode').value === 'http' && /^http:\/\//i.test($('base-url').value.trim());
+    $('insecure-warning').hidden = !plain;
+    if (!plain) $('allow-insecure').checked = false;
+  }
+
+  function updateModeFields() {
+    var mode = $('mode').value;
+    $('local-section').hidden = mode !== 'local';
+    $('ssh-section').hidden = mode !== 'ssh';
+    $('http-section').hidden = mode !== 'http';
+    updateInsecureWarning();
+  }
+
+  function updateTokenStatus() {
+    var el = $('token-status');
+    if (!el) return;
+    el.textContent = tokenSaved
+      ? t.tokenSaved + (tokenTail ? ' (' + tokenTail + ')' : '')
+      : t.tokenNotSaved;
+  }
+
+  async function refreshTokenStatus() {
+    try {
+      var res = await fetch('/secrets');
+      if (!res.ok) return;
+      var data = await res.json();
+      var list = Array.isArray(data) ? data : (data && Array.isArray(data.secrets) ? data.secrets : []);
+      var item = list.find(function (x) { return x && x.key === 'hermes_api_token'; });
+      tokenSaved = !!(item && item.saved);
+      tokenTail = (item && typeof item.tail === 'string') ? item.tail : '';
+      updateTokenStatus();
+    } catch (e) { /* keep previous state */ }
+  }
+
+  function setSelectOptions(select, entries, selected) {
+    if (!select) return;
+    var value = selected === undefined || selected === null ? '' : String(selected);
+    var seen = {};
+    select.innerHTML = '';
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i] || {};
+      var id = String(entry.id === undefined ? '' : entry.id);
+      if (seen[id]) continue;
+      seen[id] = true;
+      var opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = entry.label || id || t.profileDefault;
+      select.appendChild(opt);
+    }
+    if (!seen[value]) {
+      var extra = document.createElement('option');
+      extra.value = value;
+      extra.textContent = value === '' ? t.sshProfileDefault : (value === 'default' ? t.profileDefault : value);
+      select.appendChild(extra);
+    }
+    select.value = value;
+  }
+
+  function fillProfileSelect(selected) {
+    var current = selected !== undefined ? selected : ($('profile').value || 'cindy');
+    var entries = [{ id: 'default', label: t.profileDefault }];
+    for (var i = 0; i < localProfileCache.length; i++) {
+      var item = localProfileCache[i];
+      if (!item || !item.id || item.id === 'default') continue;
+      entries.push({ id: item.id, label: item.id });
+    }
+    setSelectOptions($('profile'), entries, current || 'cindy');
+  }
+
+  function fillSshProfileSelect(selected) {
+    var raw = selected !== undefined ? selected : ($('ssh-profile').value || '');
+    var current = raw === 'default' ? '' : raw;
+    var entries = [{ id: '', label: t.sshProfileDefault }];
+    for (var i = 0; i < sshProfileCache.length; i++) {
+      var name = sshProfileCache[i];
+      if (!name || name === 'default') continue;
+      entries.push({ id: name, label: name });
+    }
+    setSelectOptions($('ssh-profile'), entries, current);
+  }
+
+  async function loadProfiles(selected) {
+    var current = selected !== undefined ? selected : ($('profile').value || 'cindy');
+    try {
+      var res = await request('profile-list', {}, 8000);
+      if (res.ok && res.result && res.result.ok && Array.isArray(res.result.profiles)) {
+        localProfileCache = res.result.profiles;
+      }
+    } catch (e) { /* keep fallback options */ }
+    fillProfileSelect(current);
+  }
+
+  function fillForm(cfg) {
+    $('mode').value = (cfg.mode === 'ssh' || cfg.mode === 'http') ? cfg.mode : 'local';
+    fillProfileSelect(cfg.profile || 'cindy');
+    $('hermes-path').value = cfg.hermesPath || '';
+    $('cindy-provider').value = cfg.cindyProviderId || 'newapi';
+    $('sync-scope').value = cfg.syncScope || 'url';
+    $('ssh-host').value = cfg.sshHost || '';
+    $('ssh-cwd').value = cfg.sshCwd || '';
+    $('ssh-port').value = cfg.sshPort || '';
+    $('ssh-identity').value = cfg.sshIdentityFile || '';
+    $('ssh-proxy-jump').value = cfg.sshProxyJump || '';
+    $('ssh-hermes-path').value = cfg.sshHermesPath || '';
+    $('ssh-extra-args').value = cfg.sshExtraArgs || '';
+    fillSshProfileSelect(cfg.sshProfile || '');
+    $('base-url').value = cfg.baseUrl || '';
+    $('allow-insecure').checked = cfg.allowInsecureHttp === true;
+    updateModeFields();
+  }
+
+  function collectForm() {
+    var mode = $('mode').value;
+    var baseUrl = $('base-url').value.trim();
+    var plainHttp = mode === 'http' && /^http:\/\//i.test(baseUrl);
+    return {
+      mode: (mode === 'ssh' || mode === 'http') ? mode : 'local',
+      profile: $('profile').value.trim(),
+      hermesPath: $('hermes-path').value.trim(),
+      sshHost: $('ssh-host').value.trim(),
+      sshCwd: $('ssh-cwd').value.trim(),
+      sshPort: $('ssh-port').value.trim(),
+      sshIdentityFile: $('ssh-identity').value.trim(),
+      sshProxyJump: $('ssh-proxy-jump').value.trim(),
+      sshHermesPath: $('ssh-hermes-path').value.trim(),
+      sshExtraArgs: $('ssh-extra-args').value.trim(),
+      sshProfile: $('ssh-profile').value || '',
+      baseUrl,
+      allowInsecureHttp: plainHttp ? $('allow-insecure').checked : false,
+      cindyProviderId: $('cindy-provider').value.trim() || 'newapi',
+      syncScope: $('sync-scope').value || 'url',
+    };
+  }
+
+  function showSync(sync) {
+    var el = $('sync-status');
+    if (!el) return;
+    if (!sync) { el.textContent = t.syncNever; el.removeAttribute('data-tone'); return; }
+    var parts = [sync.ok ? t.syncOk : t.syncFailed];
+    if (sync.providerId) parts.push(sync.providerId);
+    if (sync.baseUrl) parts.push(sync.baseUrl);
+    if (!sync.ok && sync.error) parts.push(sync.error);
+    el.textContent = parts.join(' · ');
+    el.setAttribute('data-tone', sync.ok ? 'success' : 'error');
+  }
+
+  function hidePreview() {
+    var el = $('sync-preview');
+    if (!el) return;
+    el.hidden = true;
+    el.textContent = '';
+    el.removeAttribute('data-tone');
+  }
+
+  function renderPreview(preview) {
+    var el = $('sync-preview');
+    if (!el) return;
+    el.hidden = false;
+    if (!preview || preview.ok === false) {
+      el.setAttribute('data-tone', 'error');
+      var code = preview && preview.error ? errorText(preview.error) : '';
+      el.textContent = t.previewFailed + (code ? ': ' + code : '');
+      return;
+    }
+    if (!preview.changed) {
+      el.removeAttribute('data-tone');
+      el.textContent = t.previewNoChanges;
+      return;
+    }
+    var lines = [t.previewChanged];
+    var changes = Array.isArray(preview.changes) ? preview.changes : [];
+    for (var i = 0; i < changes.length; i++) {
+      var c = changes[i] || {};
+      if (c.kind === 'models') {
+        var added = Array.isArray(c.added) ? c.added : [];
+        var removed = Array.isArray(c.removed) ? c.removed : [];
+        var kept = Array.isArray(c.kept) ? c.kept : [];
+        lines.push((c.path || 'models') + ': +' + added.length + ' ' + t.previewAdded + ', -' + removed.length + ' ' + t.previewRemoved + ', ' + kept.length + ' ' + t.previewKept);
+        if (added.length) lines.push('  + ' + added.join(', '));
+        if (removed.length) lines.push('  - ' + removed.join(', '));
+      } else {
+        var from = (c.from === null || c.from === undefined || c.from === '') ? '(empty)' : String(c.from);
+        var to = (c.to === null || c.to === undefined || c.to === '') ? '(empty)' : String(c.to);
+        lines.push((c.path || c.kind || '') + ': ' + from + ' -> ' + to);
+      }
+    }
+    var warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+    if (warnings.indexOf('no-models-in-source') >= 0) lines.push(t.previewNoModelsWarning);
+    el.removeAttribute('data-tone');
+    el.setAttribute('data-tone', 'success');
+    el.textContent = lines.join('\n');
+  }
+
+  function renderProbe(probe) {
+    var el = $('probe-result');
+    if (!el) return;
+    el.hidden = false;
+    if (!probe || (probe.ok === false && (!Array.isArray(probe.checks) || !probe.checks.length))) {
+      el.setAttribute('data-tone', 'error');
+      el.textContent = t.probeFailed + (probe && probe.error ? ': ' + errorText(probe.error) : '');
+      return;
+    }
+    var labels = {
+      baseUrl: t.probeCheckBaseUrl, token: t.probeCheckToken, security: t.probeCheckSecurity,
+      home: t.probeCheckHome, hermes: t.probeCheckHermes, profiles: t.probeCheckProfiles,
+      acp: t.probeCheckAcp, health: t.probeCheckHealth, capabilities: t.probeCheckCapabilities,
+      models: t.probeCheckModels,
+    };
+    var lines = [t.probeResultTitle + (probe.mode ? ' (' + probe.mode + ')' : '')];
+    var checks = Array.isArray(probe.checks) ? probe.checks : [];
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i] || {};
+      var label = labels[c.id] || c.id || 'check';
+      var detail = '';
+      if (Array.isArray(c.value)) detail = c.value.join(', ');
+      else if (c.value !== undefined && c.value !== null && c.value !== '') detail = String(c.value);
+      if (!detail && c.path) detail = String(c.path);
+      if (c.selected && c.id === 'profiles') detail += (detail ? ' · ' : '') + c.selected;
+      if (!c.ok && c.error) detail += (detail ? ' · ' : '') + String(c.error);
+      lines.push('[' + (c.ok ? 'OK' : 'FAIL') + '] ' + label + (detail ? ': ' + detail : ''));
+    }
+    if (probe.remoteWorkspace) {
+      var rw = probe.remoteWorkspace;
+      var info = rw.supported ? t.probeSupported : t.probeUnsupported;
+      if (rw.reason) info += ' (' + rw.reason + ')';
+      lines.push(t.probeRemoteWorkspace + ': ' + info);
+    }
+    if (probe.ok === false && probe.error) lines.push(t.probeFailed + ': ' + errorText(probe.error));
+    el.setAttribute('data-tone', probe.ok ? 'success' : 'error');
+    el.textContent = lines.join('\n');
+  }
+
+  function renderDiagnostics(diag) {
+    var el = $('diagnostics-result');
+    if (!el) return;
+    el.hidden = false;
+    if (!diag || (diag.ok === false && (!Array.isArray(diag.checks) || !diag.checks.length))) {
+      el.setAttribute('data-tone', 'error');
+      el.textContent = t.diagnosticsFailed + (diag && diag.error ? ': ' + errorText(diag.error) : '');
+      return;
+    }
+    var labels = {
+      baseUrl: t.probeCheckBaseUrl, token: t.probeCheckToken, security: t.probeCheckSecurity,
+      home: t.probeCheckHome, hermes: t.probeCheckHermes, profiles: t.probeCheckProfiles,
+      acp: t.probeCheckAcp, health: t.probeCheckHealth, capabilities: t.probeCheckCapabilities,
+      models: t.probeCheckModels, profileConfig: t.probeCheckProfileConfig,
+      cindyProvider: t.probeCheckCindyProvider, sync: t.probeCheckSync,
+      modelDiscovery: t.probeCheckModelDiscovery, mcp: t.probeCheckMcp,
+    };
+    var lines = [t.diagnosticsTitle + (diag.mode ? ' (' + diag.mode + ')' : '') + (diag.pluginVersion ? ' · v' + diag.pluginVersion : '')];
+    var checks = Array.isArray(diag.checks) ? diag.checks : [];
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i] || {};
+      var label = labels[c.id] || c.id || 'check';
+      var detail = '';
+      if (Array.isArray(c.value)) detail = c.value.join(', ');
+      else if (c.value !== undefined && c.value !== null && c.value !== '') detail = String(c.value);
+      if (!detail && c.path) detail = String(c.path);
+      if (c.selected && c.id === 'profiles') detail += (detail ? ' · ' : '') + c.selected;
+      if (!c.ok && c.error) detail += (detail ? ' · ' : '') + String(c.error);
+      lines.push('[' + (c.ok ? 'OK' : 'FAIL') + '] ' + label + (detail ? ': ' + detail : ''));
+    }
+    if (diag.remoteWorkspace) {
+      var rw = diag.remoteWorkspace;
+      var info = rw.supported ? t.probeSupported : t.probeUnsupported;
+      if (rw.reason) info += ' (' + rw.reason + ')';
+      lines.push(t.probeRemoteWorkspace + ': ' + info);
+    }
+    if (diag.ok === false && diag.error) lines.push(t.diagnosticsFailed + ': ' + errorText(diag.error));
+    el.setAttribute('data-tone', diag.ok ? 'success' : 'error');
+    el.textContent = lines.join('\n');
+  }
+
+  function showPublish(publish) {
+    if (publish && publish.sync) showSync(publish.sync);
+    var badge = $('status-badge');
+    if (publish && publish.available) {
+      badge.textContent = t.ready + (publish.models ? ' · ' + t.models(publish.models) : '');
+      badge.setAttribute('data-tone', 'success');
+    } else if (publish && publish.available === false) {
+      badge.textContent = t.notReady;
+      badge.setAttribute('data-tone', 'error');
+    } else {
+      badge.textContent = '—';
+      badge.removeAttribute('data-tone');
+    }
+  }
+
+  $('mode').addEventListener('change', updateModeFields);
+  $('base-url').addEventListener('input', updateInsecureWarning);
+
+  $('save').addEventListener('click', async function () {
+    var btn = $('save');
+    var cfg = collectForm();
+    var tokenInput = $('api-token').value.trim();
+    if (cfg.mode === 'http' && /^http:\/\//i.test(cfg.baseUrl) && !cfg.allowInsecureHttp) {
+      setMessage(t.insecureRequired, 'error');
+      return;
+    }
+    if (cfg.mode === 'http' && !tokenInput && !tokenSaved) {
+      setMessage(t.tokenRequired, 'error');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = t.saving;
+    setMessage('');
+    try {
+      if (tokenInput) {
+        var tokenRes = await fetch('/secrets/hermes_api_token', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ value: tokenInput }),
+        });
+        if (!tokenRes.ok) {
+          setMessage(t.tokenSaveFailed + (tokenRes.status ? ' (HTTP ' + tokenRes.status + ')' : ''), 'error');
+          return;
+        }
+        $('api-token').value = '';
+        await refreshTokenStatus();
+      }
+      var res = await request('config-save', { config: cfg }, 25000);
+      if (!res.ok) {
+        setMessage(errorText(res.error), 'error');
+      } else {
+        fillForm(res.config || collectForm());
+        hidePreview();
+        showSync(res.sync || (res.publish && res.publish.sync));
+        showPublish(res.publish);
+        if (res.publish && res.publish.available === false) {
+          setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
+        } else {
+          setMessage(t.saved, 'success');
+        }
+      }
+    } catch (e) {
+      setMessage(e && e.message === 'timeout' ? t.timeout : t.unavailable, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.save;
+    }
+  });
+
+  $('refresh').addEventListener('click', async function () {
+    var btn = $('refresh');
+    btn.disabled = true;
+    btn.textContent = t.refreshing;
+    $('status-badge').textContent = t.checking;
+    $('status-badge').removeAttribute('data-tone');
+    try {
+      var res = await request('status-refresh', {}, 20000);
+      if (res.ok) {
+        showPublish(res.publish);
+        loadProfiles($('profile').value || 'cindy');
+        setMessage(t.refreshed, 'success');
+      } else {
+        setMessage(errorText(res.error), 'error');
+      }
+    } catch (e) {
+      setMessage(e && e.message === 'timeout' ? t.timeout : t.unavailable, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.refresh;
+    }
+  });
+
+  // Model provider settings link: only show when the host supports this endpoint (GET returns 405).
+  fetch('/harnesses/open-settings', { method: 'GET' }).then(function (r) {
+    if (r.status === 405) $('open-models').hidden = false;
+  }).catch(function () {});
+  $('open-models').addEventListener('click', async function () {
+    try {
+      var res = await fetch('/harnesses/open-settings', { method: 'POST', body: JSON.stringify({ id: 'hermes' }) });
+      if (!res.ok) setMessage(t.openModelsFallback, 'error');
+    } catch (e) {
+      setMessage(t.openModelsFallback, 'error');
+    }
+  });
+
+  $('diagnostics-btn').addEventListener('click', async function () {
+    var btn = $('diagnostics-btn');
+    btn.disabled = true;
+    btn.textContent = t.diagnosing;
+    try {
+      var res = await request('run-diagnostics', { config: collectForm() }, 50000);
+      if (res.ok && res.diagnostics) {
+        lastDiagnosticReport = res.diagnostics.report || '';
+        renderDiagnostics(res.diagnostics);
+        $('copy-report-btn').hidden = !lastDiagnosticReport;
+        $('copy-report-btn').textContent = t.copyReport;
+      } else {
+        lastDiagnosticReport = '';
+        $('copy-report-btn').hidden = true;
+        renderDiagnostics({ ok: false, error: res.error || 'diagnostics-failed', checks: [] });
+      }
+    } catch (e) {
+      lastDiagnosticReport = '';
+      $('copy-report-btn').hidden = true;
+      renderDiagnostics({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable', checks: [] });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.diagnosticsButton;
+    }
+  });
+
+  $('copy-report-btn').addEventListener('click', async function () {
+    if (!lastDiagnosticReport) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(lastDiagnosticReport);
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = lastDiagnosticReport;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setMessage(t.reportCopied, 'success');
+    } catch (e) {
+      setMessage(t.reportCopyFailed, 'error');
+    }
+  });
+
+  $('probe-btn').addEventListener('click', async function () {
+    var btn = $('probe-btn');
+    btn.disabled = true;
+    btn.textContent = t.probing;
+    try {
+      var cfg = collectForm();
+      var res = await request('env-probe', { config: cfg }, 35000);
+      if (res.ok && res.probe) {
+        var probe = res.probe;
+        if (probe.mode === 'ssh' && Array.isArray(probe.profiles)) {
+          sshProfileCache = probe.profiles.filter(function (name) { return name && name !== 'default'; });
+          fillSshProfileSelect($('ssh-profile').value || '');
+        }
+        renderProbe(probe);
+      } else {
+        renderProbe({ ok: false, error: res.error || 'probe-failed' });
+      }
+    } catch (e) {
+      renderProbe({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.probeEnvironment;
+    }
+  });
+
+  $('sync-preview-btn').addEventListener('click', async function () {
+    var btn = $('sync-preview-btn');
+    btn.disabled = true;
+    btn.textContent = t.previewing;
+    try {
+      var res = await request('sync-preview', {
+        providerId: $('cindy-provider').value.trim() || 'newapi',
+        syncScope: $('sync-scope').value || 'url',
+      }, 15000);
+      if (res.ok) renderPreview(res.preview);
+      else renderPreview({ ok: false, error: res.error || 'sync-preview-failed' });
+    } catch (e) {
+      renderPreview({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.previewSync;
+    }
+  });
+
+  applyText();
+  (async function init() {
+    refreshTokenStatus();
+    try {
+      var res = await request('config-get', {}, 8000);
+      if (res.ok) {
+        fillForm(res.config || {});
+        loadProfiles((res.config && res.config.profile) || 'cindy');
+        setMessage('');
+        request('status-refresh', {}, 15000).then(function (r) {
+          if (r.ok) showPublish(r.publish);
+        }).catch(function () {});
+      } else {
+        setMessage(errorText(res.error || t.loadFailed), 'error');
+      }
+    } catch (e) {
+      setMessage(e && e.message === 'timeout' ? t.timeout : t.unavailable, 'error');
+    }
+  })();
+})();

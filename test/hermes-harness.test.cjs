@@ -1,0 +1,2046 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const config = require('../node/config.cjs');
+const paths = require('../node/paths.cjs');
+const ssh = require('../node/ssh.cjs');
+const { encodeModelId } = require('../node/model-catalog.cjs');
+const remote = require('../node/remote-workspace.cjs');
+const yamlSync = require('../node/yaml-sync.cjs');
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-harness-test-'));
+}
+
+function writeExecutable(file, content) {
+  fs.writeFileSync(file, content, { mode: 0o755 });
+  fs.chmodSync(file, 0o755);
+}
+
+function fakeHermes(file, logFile) {
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logFile)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+fs.appendFileSync(${JSON.stringify(logFile)}, 'ENV ' + JSON.stringify({ home: process.env.HERMES_HOME || '', cwd: process.cwd() }) + '\\n');
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('acp dependencies ok'); process.exit(0); }
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  fs.appendFileSync(${JSON.stringify(logFile)}, 'IN ' + line + '\\n');
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } }));
+  } else if (msg.method === 'session/prompt') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+  } else if (msg.id !== undefined) {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+  }
+});
+`;
+  writeExecutable(file, script);
+}
+
+function spawnWorker(env) {
+  const child = spawn(process.execPath, [path.join(ROOT, 'node', 'worker.cjs')], {
+    env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buffer = '';
+  let id = 0;
+  const waiting = new Map();
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString();
+    let idx;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      const waiter = waiting.get(msg.id);
+      if (waiter) { waiting.delete(msg.id); waiter(msg); }
+    }
+  });
+  return {
+    child,
+    call(method, params) {
+      return new Promise((resolve, reject) => {
+        const reqId = ++id;
+        const timer = setTimeout(() => { waiting.delete(reqId); reject(new Error('worker timeout')); }, 10000);
+        waiting.set(reqId, (msg) => { clearTimeout(timer); resolve(msg); });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params: params || {} }) + '\n');
+      });
+    },
+    stop() { child.stdin.end(); child.kill(); },
+  };
+}
+
+test('config defaults, environment fallback, validation and persistence', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'settings.json');
+  const cfg = config.readConfig({ settingsFile: file, env: {} });
+  assert.deepEqual(cfg, config.DEFAULTS);
+  assert.equal(cfg.sshHost, '');
+  assert.equal(cfg.sshCwd, '');
+
+  const fromEnv = config.readConfig({
+    settingsFile: file,
+    env: { HERMES_MODE: 'ssh', HERMES_PROFILE: 'work', HERMES_ACP_HOST: 'u@host', HERMES_REMOTE_CWD: '/srv', HERMES_BINARY: '/tmp/hermes' },
+  });
+  assert.equal(fromEnv.mode, 'ssh');
+  assert.equal(fromEnv.profile, 'work');
+  assert.equal(fromEnv.sshHost, 'u@host');
+  assert.equal(fromEnv.sshCwd, '/srv');
+  assert.equal(fromEnv.hermesPath, '/tmp/hermes');
+
+  const bad = config.validateConfig({ mode: 'local', profile: 'bad profile', hermesPath: '', sshHost: 'root@host', sshCwd: '/root' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'invalid-profile');
+  assert.equal(config.validateConfig({ mode: 'weird' }).error, 'invalid-mode');
+  // SSH target and cwd are optional for non-SSH modes; SSH mode requires a target.
+  assert.equal(config.validateConfig({ mode: 'local', sshHost: '', sshCwd: '' }).ok, true);
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: '', sshCwd: '' }).error, 'invalid-sshHost');
+  const sshDefaults = config.validateConfig({ mode: 'ssh', sshHost: 'user@host' });
+  assert.equal(sshDefaults.ok, true);
+  assert.equal(sshDefaults.config.sshCwd, '');
+  assert.equal(config.DEFAULTS.syncScope, 'url');
+  assert.equal(config.validateConfig({ mode: 'local', syncScope: 'url+models' }).config.syncScope, 'url+models');
+  assert.equal(config.validateConfig({ mode: 'local', syncScope: 'full' }).ok, true);
+  assert.equal(config.validateConfig({ mode: 'local', syncScope: 'other' }).error, 'invalid-syncScope');
+  assert.equal(config.DEFAULTS.sshProfile, '');
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@h', sshProfile: 'work' }).config.sshProfile, 'work');
+  assert.equal(config.validateConfig({ mode: 'ssh', sshHost: 'u@h', sshProfile: 'bad name' }).error, 'invalid-sshProfile');
+
+  const good = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: '', sshHost: 'root@10.1.1.55', sshCwd: '/root' });
+  assert.equal(good.ok, true);
+  config.writeConfig(good.config, { settingsFile: file });
+  const loaded = config.readConfig({ settingsFile: file, env: {} });
+  assert.equal(loaded.profile, 'work');
+  // Saved settings win over legacy environment values.
+  const overridden = config.readConfig({ settingsFile: file, env: { HERMES_PROFILE: 'other' } });
+  assert.equal(overridden.profile, 'work');
+});
+
+test('findHermes honours configured path and auto search', () => {
+  const dir = tempDir();
+  const bin = path.join(dir, 'hermes');
+  writeExecutable(bin, '#!/bin/sh\nexit 0\n');
+  const missing = path.join(dir, 'missing');
+  assert.equal(config.findHermes({ hermesPath: missing }, { home: dir, env: {} }).path, null);
+  assert.equal(config.findHermes({ hermesPath: bin }, { home: dir, env: {} }).source, 'chosen');
+  const autoBin = path.join(dir, '.local', 'bin', 'hermes');
+  fs.mkdirSync(path.dirname(autoBin), { recursive: true });
+  writeExecutable(autoBin, '#!/bin/sh\nexit 0\n');
+  const found = config.findHermes({ hermesPath: '' }, { home: dir, env: {} });
+  assert.equal(found.path, autoBin);
+  assert.equal(found.source, 'auto');
+});
+
+test('worker status and config read/write without reading Hermes .env', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes');
+  const log = path.join(dir, 'hermes.log');
+  fakeHermes(bin, log);
+  const settings = path.join(dir, 'settings.json');
+
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const initial = await worker.call('getConfig');
+    assert.equal(initial.result.mode, 'local');
+    assert.equal(initial.result.profile, 'cindy');
+
+    const invalid = await worker.call('setConfig', { mode: 'local', profile: 'bad name', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', baseUrl: '', allowInsecureHttp: false });
+    assert.equal(invalid.result.ok, false);
+    assert.equal(invalid.result.error, 'invalid-profile');
+
+    const saved = await worker.call('setConfig', {
+      mode: 'local', profile: 'work', hermesPath: bin, sshHost: 'root@10.1.1.55', sshCwd: '/root', baseUrl: '', allowInsecureHttp: false,
+    });
+    assert.equal(saved.result.ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).profile, 'work');
+
+    const badPath = await worker.call('setConfig', {
+      mode: 'local', profile: 'work', hermesPath: path.join(dir, 'nope'), sshHost: 'root@10.1.1.55', sshCwd: '/root', baseUrl: '', allowInsecureHttp: false,
+    });
+    assert.equal(badPath.result.ok, false);
+    assert.equal(badPath.result.error, 'hermes-path-not-executable');
+
+    const status = await worker.call('status');
+    assert.equal(status.result.ok, true);
+    assert.equal(status.result.mode, 'local');
+    assert.match(status.result.output, /v1\.2\.3/);
+    assert.match(status.result.output, /acp dependencies ok/);
+
+    // Local models are reported by Hermes' own session, never by reading .env files or calling /models here.
+    const models = await worker.call('models');
+    assert.deepEqual(models.result, []);
+  } finally {
+    worker.stop();
+  }
+});
+
+function runEntry(entry, env, inputs, onReady, args) {
+  const child = spawn(process.execPath, [path.join(ROOT, entry), ...(args || [])], {
+    env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  let buffer = '';
+  const responses = [];
+  const waiters = new Map();
+  child.stderr.on('data', (d) => { err += d.toString(); });
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString();
+    let idx;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 1);
+      if (!line.trim()) continue;
+      out += line + '\n';
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.id !== undefined && waiters.has(msg.id)) {
+        const resolve = waiters.get(msg.id);
+        waiters.delete(msg.id);
+        resolve(msg);
+      } else {
+        responses.push(msg);
+      }
+    }
+  });
+  child.on('close', (code) => { if (onReady) onReady(null, code, err); });
+  let id = 0;
+  return {
+    child,
+    err: () => err,
+    responses,
+    send(obj) {
+      const reqId = ++id;
+      const payload = Object.assign({ jsonrpc: '2.0', id: reqId }, obj);
+      const p = obj.id !== undefined || obj.method ? new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { waiters.delete(reqId); reject(new Error('entry timeout')); }, 8000);
+        waiters.set(reqId, (m) => { clearTimeout(timer); resolve(m); });
+      }) : null;
+      child.stdin.write(JSON.stringify(payload) + '\n');
+      return p;
+    },
+    waitResponse(matchFn, ms) {
+      return new Promise((resolve, reject) => {
+        const existing = responses.find(matchFn);
+        if (existing) return resolve(existing);
+        const timer = setTimeout(() => reject(new Error('no response')), ms || 8000);
+        const check = setInterval(() => {
+          const hit = responses.find(matchFn);
+          if (hit) { clearTimeout(timer); clearInterval(check); resolve(hit); }
+        }, 20);
+      });
+    },
+  };
+}
+
+test('hermes-acp entry uses configured profile and trims MCP servers', async () => {
+  const dir = tempDir();
+  const bin = path.join(dir, 'hermes');
+  const log = path.join(dir, 'hermes.log');
+  fakeHermes(bin, log);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'local', profile: 'custom-profile', hermesPath: bin,
+    sshHost: 'root@10.1.1.55', sshCwd: '/root',
+  }, { settingsFile: settings });
+
+  const entry = runEntry('hermes-acp.js', { HERMES_HARNESS_SETTINGS: settings }, []);
+  try {
+    const init = await entry.send({ method: 'initialize', params: { protocolVersion: 1 } });
+    assert.equal(init.result.agentCapabilities.mcpCapabilities.http, true);
+
+    const servers = Array.from({ length: 17 }, (_, i) => ({ name: 'cindy_' + i, type: 'http', url: 'http://127.0.0.1/' + i, headers: [] }));
+    const created = await entry.send({ method: 'session/new', params: { cwd: '/tmp/project', mcpServers: servers } });
+    assert.equal(created.result.sessionId, 's1');
+
+    await entry.send({ method: 'session/set_mode', params: { sessionId: 's1', modeId: 'acceptEdits' } });
+
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const argvLine = lines.find((l) => l.startsWith('ARGV '));
+    assert.deepEqual(JSON.parse(argvLine.slice(5)), ['-p', 'custom-profile', 'acp']);
+    const sessionLine = lines.find((l) => l.startsWith('IN ') && l.includes('"session/new"'));
+    const sessionMsg = JSON.parse(sessionLine.slice(3));
+    assert.equal(sessionMsg.params.cwd, '/tmp/project');
+    assert.equal(sessionMsg.params.mcpServers.length, 16);
+    const modeLine = lines.find((l) => l.startsWith('IN ') && l.includes('"session/set_mode"'));
+    const modeMsg = JSON.parse(modeLine.slice(3));
+    assert.equal(modeMsg.params.modeId, 'accept_edits');
+
+    // Duplicate server names are removed before the 16-server limit is applied.
+    const withDuplicate = servers.slice(0, 15).concat([
+      { name: 'cindy_helper', type: 'http', url: 'http://127.0.0.1/h' },
+      { name: 'cindy_helper', type: 'http', url: 'http://127.0.0.1/h2' },
+    ]);
+    await entry.send({ method: 'session/new', params: { cwd: '/tmp/project', mcpServers: withDuplicate } });
+    const sessionLines = fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('IN ') && l.includes('"session/new"'));
+    const deduped = JSON.parse(sessionLines[sessionLines.length - 1].slice(3)).params.mcpServers;
+    assert.equal(deduped.length, 16);
+    assert.equal(new Set(deduped.map((x) => x.name)).size, 16);
+    assert.ok(deduped.some((x) => x.name === 'cindy_helper'));
+  } finally {
+    entry.child.stdin.end();
+    entry.child.kill();
+  }
+});
+
+test('hermes-acp entry in ssh mode rewrites cwd and clears MCP servers', async () => {
+  const dir = tempDir();
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(dir, 'ssh.log');
+  const fakeSsh = path.join(binDir, 'ssh');
+  fakeHermes(fakeSsh, log);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'ssh', profile: 'cindy', hermesPath: '',
+    sshHost: 'root@10.1.1.55', sshCwd: '/mnt/synology/project',
+    sshPort: '2222', sshExtraArgs: '-4 -o ConnectTimeout=10',
+  }, { settingsFile: settings });
+
+  const entry = runEntry('hermes-acp.js', {
+    HERMES_HARNESS_SETTINGS: settings,
+    PATH: binDir + path.delimiter + process.env.PATH,
+  }, []);
+  try {
+    const init = await entry.send({ method: 'initialize', params: { protocolVersion: 1 } });
+    assert.equal(init.result.agentCapabilities.mcpCapabilities.http, true);
+    const created = await entry.send({
+      method: 'session/new',
+      params: { cwd: '/Users/local/project', mcpServers: [{ name: 'x', type: 'http', url: 'http://127.0.0.1/' }] },
+    });
+    assert.equal(created.result.sessionId, 's1');
+
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const argvLine = lines.find((l) => l.startsWith('ARGV '));
+    const argv = JSON.parse(argvLine.slice(5));
+    assert.equal(argv[argv.length - 1], 'hermes acp');
+    assert.ok(argv.includes('root@10.1.1.55'));
+    assert.equal(argv[argv.indexOf('-p') + 1], '2222');
+    assert.ok(argv.includes('-4'));
+    assert.equal(argv[argv.lastIndexOf('-o') + 1], 'ConnectTimeout=10');
+    const sessionLine = lines.find((l) => l.startsWith('IN ') && l.includes('"session/new"'));
+    const sessionMsg = JSON.parse(sessionLine.slice(3));
+    assert.equal(sessionMsg.params.cwd, '/mnt/synology/project');
+    assert.deepEqual(sessionMsg.params.mcpServers, []);
+  } finally {
+    entry.child.stdin.end();
+    entry.child.kill();
+  }
+});
+
+test('logic page relays settings requests and publishes harness state', async () => {
+  const vm = require('node:vm');
+  const calls = [];
+  const hostCalls = [];
+  let hostHandler = null;
+  const posted = [];
+  const putBodies = [];
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; FakeBroadcastChannel.last = this; }
+    postMessage(msg) { posted.push(msg); }
+  }
+  const context = {
+    console,
+    Date,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    BroadcastChannel: FakeBroadcastChannel,
+    cindy: {
+      node: {
+        async request(req) {
+          calls.push(req);
+          if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+          if (req.method === 'models') return { ok: true, result: [{ id: 'custom:demo:kimi-k3', name: 'kimi-k3' }] };
+          if (req.method === 'getConfig') return { ok: true, result: { mode: 'local', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', cindyProviderId: 'newapi' } };
+          if (req.method === 'setConfig') return { ok: true, result: { ok: true, config: Object.assign({}, req.params) } };
+          if (req.method === 'syncProvider') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, baseUrl: req.params.baseUrl } };
+          if (req.method === 'syncFromCindy') return { ok: true, result: { ok: true, changed: true, source: 'cindy', providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' } };
+          if (req.method === 'syncPreview') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, scope: req.params.syncScope, baseUrl: 'http://10.1.1.22:3000/v1', changes: [{ kind: 'baseUrl', path: 'providers.newapi.base_url', from: 'old', to: 'http://10.1.1.22:3000/v1' }], models: null, warnings: [] } };
+          if (req.method === 'listProfiles') return { ok: true, result: { ok: true, profiles: [{ id: 'default', exists: true }, { id: 'work', exists: true }] } };
+          if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
+          if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.8.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
+          return { ok: false, message: 'unknown' };
+        },
+      },
+      onHostMessage(fn) { hostHandler = fn; },
+      async send() {},
+      host: {
+        async call(server, tool, args) {
+          hostCalls.push({ server, tool, args });
+          return { content: [{ type: 'text', text: JSON.stringify({ runtimes: { pi: { baseUrl: 'http://10.1.1.22:3000/v1' } } }) }] };
+        },
+      },
+    },
+    async fetch(url, opts) {
+      if (url === '/harnesses' && opts && opts.method === 'PUT') {
+        putBodies.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, async text() { return ''; } };
+      }
+      return { ok: true, status: 200, async text() { return ''; } };
+    },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8'), context, { filename: 'main.js' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(putBodies.length >= 1);
+  assert.equal(putBodies[0].harnesses[0].id, 'hermes');
+  assert.equal(putBodies[0].harnesses[0].available, true);
+  assert.equal(putBodies[0].harnesses[0].version, '1.2.3');
+  assert.equal(putBodies[0].harnesses[0].models.length, 1);
+  assert.ok(calls.some((c) => c.method === 'syncFromCindy'));
+  assert.equal(putBodies[0].harnesses[0].remoteWorkspace, true);
+
+  const channel = FakeBroadcastChannel.last;
+  assert.ok(channel);
+  await channel.onmessage({ data: { type: 'config-get', reqId: 'a' } });
+  const got = posted.find((m) => m.reqId === 'a');
+  assert.equal(got.ok, true);
+  assert.equal(got.config.profile, 'cindy');
+
+  await channel.onmessage({ data: { type: 'config-save', reqId: 'b', config: { mode: 'local', profile: 'work', hermesPath: '', sshHost: 'root@h', sshCwd: '/root' } } });
+  const saved = posted.find((m) => m.reqId === 'b');
+  assert.equal(saved.ok, true);
+  assert.equal(saved.config.profile, 'work');
+  assert.equal(saved.publish.available, true);
+  assert.ok(putBodies.length >= 2);
+
+  await channel.onmessage({ data: { type: 'sync-preview', reqId: 'preview-1', providerId: 'newapi', syncScope: 'url+models' } });
+  const preview = posted.find((m) => m.reqId === 'preview-1');
+  assert.equal(preview.ok, true);
+  assert.equal(preview.preview.changed, true);
+  assert.equal(preview.preview.scope, 'url+models');
+  assert.equal(preview.preview.changes[0].kind, 'baseUrl');
+
+  await channel.onmessage({ data: { type: 'profile-list', reqId: 'profiles-1' } });
+  const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
+  assert.equal(profilesRes.ok, true);
+  assert.equal(profilesRes.result.profiles[1].id, 'work');
+
+  await channel.onmessage({ data: { type: 'env-probe', reqId: 'probe-1', config: { mode: 'local' } } });
+  const probeRes = posted.find((m) => m.reqId === 'probe-1');
+  assert.equal(probeRes.ok, true);
+  assert.equal(probeRes.probe.mode, 'local');
+  assert.equal(probeRes.probe.checks[0].id, 'hermes');
+
+  await channel.onmessage({ data: { type: 'run-diagnostics', reqId: 'diag-1', config: { mode: 'local' } } });
+  const diagRes = posted.find((m) => m.reqId === 'diag-1');
+  assert.equal(diagRes.ok, true);
+  assert.equal(diagRes.diagnostics.ok, true);
+  assert.match(diagRes.diagnostics.report, /Hermes Harness diagnostics/);
+});
+
+test('config validates HTTP API base URL and plaintext HTTP confirmation', () => {
+  const base = { mode: 'http', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', allowInsecureHttp: false };
+  const badEmpty = config.validateConfig(Object.assign({}, base, { baseUrl: '' }));
+  assert.equal(badEmpty.ok, false);
+  assert.equal(badEmpty.error, 'invalid-baseUrl');
+  const badScheme = config.validateConfig(Object.assign({}, base, { baseUrl: 'ftp://example.com' }));
+  assert.equal(badScheme.error, 'invalid-baseUrl');
+  const plainUnconfirmed = config.validateConfig(Object.assign({}, base, { baseUrl: 'http://10.1.1.55:8642' }));
+  assert.equal(plainUnconfirmed.ok, false);
+  assert.equal(plainUnconfirmed.error, 'insecure-http-unconfirmed');
+  const plainConfirmed = config.validateConfig(Object.assign({}, base, { baseUrl: 'http://10.1.1.55:8642', allowInsecureHttp: true }));
+  assert.equal(plainConfirmed.ok, true);
+  const https = config.validateConfig(Object.assign({}, base, { baseUrl: 'https://m.7mars.com/p/work/' }));
+  assert.equal(https.ok, true);
+  assert.equal(https.config.baseUrl, 'https://m.7mars.com/p/work');
+  assert.equal(https.config.allowInsecureHttp, false);
+});
+
+test('HTTP API mode: worker bridge and ACP adapter translate the full turn', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const settings = path.join(dir, 'settings.json');
+  const runtime = path.join(dir, 'runtime.json');
+  const remoteLog = [];
+  let pendingStreamRes = null;
+  let approvalResolve = null;
+
+  const remote = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      remoteLog.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      if (req.url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', platform: 'hermes-agent', version: '1.2.3' }));
+        return;
+      }
+      if (req.url === '/v1/capabilities') {
+        if (req.headers.authorization !== 'Bearer remote-secret') { res.writeHead(401); res.end('{}'); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.api_server.capabilities', platform: 'hermes-agent', runtime: { mode: 'server_agent', tool_execution: 'server' }, features: { chat_completions: true } }));
+        return;
+      }
+      if (req.url === '/api/model/options') {
+        if (req.headers.authorization !== 'Bearer remote-secret') { res.writeHead(401); res.end('{}'); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          model: 'deepseek-v4.1-flash',
+          provider: 'newapi',
+          providers: [{
+            slug: 'newapi', name: 'newapi', is_current: true,
+            models: ['bge-m3', 'deepseek-v4.1-flash', 'kimi-k3'],
+            capabilities: { 'kimi-k3': { reasoning_efforts: ['low', 'high'] } },
+          }],
+        }));
+        return;
+      }
+      if (req.url === '/api/sessions' && req.method === 'POST') {
+        res.writeHead(201, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.session', session: { id: 'remote-s1' } }));
+        return;
+      }
+      if (req.url === '/api/sessions/remote-s1/chat/stream' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        res.write('event: run.started\ndata: {"event":"run.started","run_id":"run1","session_id":"remote-s1"}\n\n');
+        res.write('event: assistant.delta\ndata: {"delta":"Hello"}\n\n');
+        res.write('event: tool.started\ndata: {"tool_name":"terminal","preview":"ls -la","args":{"command":"ls -la"}}\n\n');
+        res.write('event: tool.completed\ndata: {"tool_name":"terminal","is_error":false}\n\n');
+        res.write('event: approval.request\ndata: {"event":"approval.request","run_id":"run1","request_id":"req1","command":"rm -rf /tmp/x","description":"danger","choices":["once","session","deny"]}\n\n');
+        pendingStreamRes = res;
+        return;
+      }
+      if (req.url === '/v1/runs/run1/approval' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.run.approval_response', run_id: 'run1' }));
+        if (pendingStreamRes) {
+          const stream = pendingStreamRes;
+          pendingStreamRes = null;
+          setTimeout(() => {
+            stream.write('event: assistant.delta\ndata: {"delta":" world"}\n\n');
+            stream.write('event: assistant.completed\ndata: {"content":"Hello world"}\n\n');
+            stream.write('event: run.completed\ndata: {"event":"run.completed","run_id":"run1","completed":true}\n\n');
+            stream.end();
+          }, 20);
+        }
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'not found' } }));
+    });
+  });
+  await new Promise((resolve) => remote.listen(0, '127.0.0.1', resolve));
+  const remoteUrl = 'http://127.0.0.1:' + remote.address().port;
+
+  const settingsConfig = config.validateConfig({
+    mode: 'http', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', baseUrl: remoteUrl, allowInsecureHttp: true,
+  });
+  assert.equal(settingsConfig.ok, true);
+  config.writeConfig(settingsConfig.config, { settingsFile: settings });
+
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime });
+  let entry = null;
+  try {
+    const cfgRes = await worker.call('http/configure', { token: 'remote-secret' });
+    assert.equal(cfgRes.result.ok, true);
+    assert.equal(cfgRes.result.active, true);
+    const rt = JSON.parse(fs.readFileSync(runtime, 'utf8'));
+    assert.ok(rt.port > 0 && rt.token.length > 10);
+
+    const status = await worker.call('status');
+    assert.equal(status.result.ok, true);
+    assert.equal(status.result.mode, 'http');
+    assert.match(status.result.output, /v1\.2\.3 HTTP API/);
+
+    const probed = await worker.call('probeEnvironment', { config: {
+      mode: 'http', profile: 'cindy', hermesPath: '', sshHost: '', sshCwd: '',
+      baseUrl: remoteUrl, allowInsecureHttp: true,
+    } });
+    assert.equal(probed.result.ok, true);
+    assert.equal(probed.result.mode, 'http');
+    assert.equal(probed.result.version, '1.2.3');
+    assert.equal(probed.result.modelCount, 2);
+    assert.equal(probed.result.remoteWorkspace.supported, false);
+    assert.equal(probed.result.remoteWorkspace.runtimeMode, 'server_agent');
+    assert.deepEqual(probed.result.checks.map((c) => c.id), ['baseUrl', 'token', 'health', 'capabilities', 'models']);
+    assert.ok(probed.result.checks.every((c) => c.ok));
+
+    const diag = await worker.call('runDiagnostics', { config: {
+      mode: 'http', profile: 'cindy', hermesPath: '', sshHost: '', sshCwd: '',
+      baseUrl: remoteUrl, allowInsecureHttp: true,
+    } });
+    assert.equal(diag.result.mode, 'http');
+    assert.equal(diag.result.pluginVersion, '1.8.0');
+    assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').ok, true);
+    assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '2 models');
+    assert.equal(diag.result.checks.find((c) => c.id === 'mcp').ok, true);
+    assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
+    assert.ok(!diag.result.report.includes('remote-secret'));
+
+    const httpModels = await worker.call('models');
+    assert.deepEqual(httpModels.result.map((m) => m.name), ['deepseek-v4.1-flash', 'kimi-k3']);
+    assert.equal(httpModels.result[0].id, encodeModelId('newapi', 'deepseek-v4.1-flash'));
+    assert.deepEqual(httpModels.result[1].efforts, ['low', 'high']);
+
+    // Direct bridge check: token is attached upstream and local bridge token is required.
+    const direct = await fetch('http://127.0.0.1:' + rt.port + '/health', { headers: { 'x-cindy-hermes-bridge': rt.token } });
+    assert.equal(direct.status, 200);
+    const forbidden = await fetch('http://127.0.0.1:' + rt.port + '/health');
+    assert.equal(forbidden.status, 403);
+
+    // Spawn the ACP entry in HTTP mode.
+    const child = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js')], {
+      env: Object.assign({}, process.env, { HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdoutBuf = '';
+    const messages = [];
+    const pendingResponses = new Map();
+    child.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString();
+      let idx;
+      while ((idx = stdoutBuf.indexOf('\n')) >= 0) {
+        const line = stdoutBuf.slice(0, idx);
+        stdoutBuf = stdoutBuf.slice(idx + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === 'session/request_permission') {
+          messages.push(msg);
+          child.stdin.write(JSON.stringify({
+            jsonrpc: '2.0', id: msg.id,
+            result: { outcome: { outcome: 'selected', optionId: 'allow_once' } },
+          }) + '\n');
+        } else if (msg.id !== undefined && pendingResponses.has(msg.id)) {
+          const resolve = pendingResponses.get(msg.id);
+          pendingResponses.delete(msg.id);
+          resolve(msg);
+        } else {
+          messages.push(msg);
+        }
+      }
+    });
+    const pendingStderr = [];
+    child.stderr.on('data', (d) => pendingStderr.push(d.toString()));
+    let nextId = 0;
+    const rpc = (method, params) => new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => { pendingResponses.delete(id); reject(new Error('rpc timeout: ' + method + ' stderr=' + pendingStderr.join(''))); }, 10000);
+      pendingResponses.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    entry = child;
+
+    const init = await rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    assert.equal(init.result.agentCapabilities.loadSession, true);
+    assert.equal(init.result.agentCapabilities.promptCapabilities.image, true);
+    const created = await rpc('session/new', { cwd: '/tmp', mcpServers: [] });
+    assert.equal(created.result.sessionId, 'remote-s1');
+    const modelOption = created.result.configOptions.find((o) => o.id === 'model');
+    assert.ok(modelOption);
+    assert.equal(modelOption.currentValue, encodeModelId('newapi', 'deepseek-v4.1-flash'));
+    assert.deepEqual(modelOption.options.map((o) => o.value), [
+      encodeModelId('newapi', 'deepseek-v4.1-flash'),
+      encodeModelId('newapi', 'kimi-k3'),
+    ]);
+    assert.ok(created.result.configOptions.find((o) => o.id === 'reasoning_effort'));
+    const switched = await rpc('session/set_config_option', {
+      sessionId: 'remote-s1', configId: 'model', value: encodeModelId('newapi', 'kimi-k3'),
+    });
+    assert.equal(switched.result.configOptions.find((o) => o.id === 'model').currentValue, encodeModelId('newapi', 'kimi-k3'));
+    await rpc('session/set_config_option', {
+      sessionId: 'remote-s1', configId: 'reasoning_effort', value: 'high',
+    });
+    const prompt = await rpc('session/prompt', {
+      sessionId: 'remote-s1',
+      prompt: [
+        { type: 'text', text: 'run ls and approve' },
+        { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+      ],
+    });
+    assert.equal(prompt.result.stopReason, 'end_turn');
+
+    // Notifications observed by Cindy side.
+    const updates = messages.filter((m) => m.method === 'session/update').map((m) => m.params);
+    const deltas = updates.filter((u) => u.sessionUpdate === 'agent_message_chunk').map((u) => u.content.text).join('');
+    assert.equal(deltas, 'Hello world');
+    assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call' && u.title.includes('terminal')));
+    assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call_update' && u.status === 'completed'));
+    const approvalReq = messages.find((m) => m.method === 'session/request_permission');
+    assert.ok(approvalReq);
+    assert.equal(approvalReq.params.toolCall.rawInput.command, 'rm -rf /tmp/x');
+
+    // Remote side got the bearer token and the approval choice, but never the local bridge token.
+    assert.ok(remoteLog.every((r) => r.url === '/health' || r.auth === 'Bearer remote-secret'));
+    const approvalPost = remoteLog.find((r) => r.url === '/v1/runs/run1/approval');
+    assert.ok(approvalPost);
+    assert.equal(JSON.parse(approvalPost.body).choice, 'once');
+    assert.equal(JSON.parse(approvalPost.body).request_id, 'req1');
+    assert.ok(remoteLog.some((r) => r.url === '/api/sessions' && JSON.parse(r.body).source === 'cindy'));
+    const chatPost = remoteLog.find((r) => r.url === '/api/sessions/remote-s1/chat/stream');
+    assert.ok(chatPost);
+    const chatBody = JSON.parse(chatPost.body);
+    assert.equal(chatBody.provider, 'newapi');
+    assert.equal(chatBody.model, 'kimi-k3');
+    assert.deepEqual(chatBody.model_options, { reasoning: { enabled: true, effort: 'high' } });
+    assert.ok(Array.isArray(chatBody.message));
+    assert.ok(chatBody.message.some((p) => p.type === 'text' && p.text === 'run ls and approve'));
+    assert.ok(chatBody.message.some((p) => p.type === 'image_url' && p.image_url.url === 'data:image/png;base64,aGVsbG8='));
+  } finally {
+    if (entry) { entry.stdin.end(); entry.kill(); }
+    worker.stop();
+    remote.close();
+  }
+});
+
+test('HTTP mode refuses to start or send tokens over unconfirmed plaintext HTTP', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const settings = path.join(dir, 'settings.json');
+  const runtime = path.join(dir, 'runtime.json');
+  config.writeConfig({
+    mode: 'http', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root',
+    baseUrl: 'http://10.1.1.55:8642', allowInsecureHttp: false,
+  }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime });
+  try {
+    const cfg = await worker.call('http/configure', { token: 'should-not-be-used' });
+    assert.equal(cfg.result.ok, false);
+    assert.equal(cfg.result.error, 'insecure-http-unconfirmed');
+    assert.equal(fs.existsSync(runtime), false);
+    const status = await worker.call('status');
+    assert.equal(status.result.ok, false);
+    assert.match(status.result.error, /Plain HTTP/);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('remote workspace config patch and sandbox preparation', () => {
+  const patched = remote.patchConfigForRemoteWorkspace('model:\n  default: x\nplatform_toolsets:\n  acp:\n    - hermes-acp\n  cli:\n    - hermes-cli\nplugins:\n  enabled: [google]\n');
+  assert.match(patched, /^platform_toolsets:\n  acp: \[\]/m);
+  assert.doesNotMatch(patched, /hermes-cli/);
+  assert.doesNotMatch(patched, /^plugins:/m);
+
+  const dir = tempDir();
+  const homeDir = path.join(dir, 'home');
+  const source = path.join(homeDir, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(source, 'config.yaml'), 'model:\n  default: demo\n');
+  fs.writeFileSync(path.join(source, '.env'), 'DUMMY=1\n');
+  const ws = remote.prepareRemoteWorkspace({ profile: 'work', homeDir });
+  try {
+    assert.ok(ws.home.startsWith(path.join(homeDir, '.hermes', 'profiles', 'cindy-remote-')));
+    assert.ok(fs.statSync(ws.cwd).isDirectory());
+    const scratchConfig = fs.readFileSync(path.join(ws.home, 'config.yaml'), 'utf8');
+    assert.match(scratchConfig, /platform_toolsets:\n  acp: \[\]/);
+    assert.equal(fs.readlinkSync(path.join(ws.home, '.env')), path.join(source, '.env'));
+    assert.equal(fs.existsSync(path.join(ws.home, 'plugins')), false);
+  } finally {
+    ws.cleanup();
+  }
+  assert.equal(fs.existsSync(ws.home), false);
+  assert.equal(remote.isAllowedRemoteTool('mcp__cindy_exec__Bash', true), true);
+  assert.equal(remote.isAllowedRemoteTool('read_file', true), false);
+  assert.equal(remote.isAllowedRemoteTool('mcp__cindy_exec__Bash', false), false);
+});
+
+test('hermes-acp remote workspace uses isolated profile, empty cwd and keeps Cindy MCP servers', async () => {
+  const dir = tempDir();
+  const homeDir = path.join(dir, 'home');
+  const profileDir = path.join(homeDir, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  default: demo\nplatform_toolsets:\n  acp: [hermes-acp]\n');
+  fs.writeFileSync(path.join(profileDir, '.env'), 'DEMO=1\n');
+  const bin = path.join(dir, 'hermes');
+  const log = path.join(dir, 'hermes.log');
+  fakeHermes(bin, log);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'local', profile: 'work', hermesPath: bin,
+    sshHost: 'root@h', sshCwd: '/root', baseUrl: '', allowInsecureHttp: false,
+  }, { settingsFile: settings });
+
+  const entry = runEntry('hermes-acp.js', {
+    HOME: homeDir, HERMES_HARNESS_SETTINGS: settings,
+  }, [], null, ['--cindy-remote-workspace']);
+  let scratchHome = '';
+  try {
+    const init = await entry.send({ method: 'initialize', params: { protocolVersion: 1 } });
+    assert.equal(init.result.agentCapabilities.mcpCapabilities.http, true);
+    const servers = Array.from({ length: 17 }, (_, i) => ({ name: 'cindy_' + i, type: 'http', url: 'http://127.0.0.1/' + i }));
+    const created = await entry.send({ method: 'session/new', params: { cwd: '/remote/project/path', mcpServers: servers } });
+    assert.equal(created.result.sessionId, 's1');
+
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const argvLine = lines.find((l) => l.startsWith('ARGV '));
+    assert.deepEqual(JSON.parse(argvLine.slice(5)), ['acp']);
+    const envLine = lines.find((l) => l.startsWith('ENV '));
+    const envInfo = JSON.parse(envLine.slice(4));
+    scratchHome = envInfo.home;
+    assert.ok(scratchHome.startsWith(path.join(homeDir, '.hermes', 'profiles', 'cindy-remote-')));
+    assert.ok(fs.realpathSync(envInfo.cwd).startsWith(fs.realpathSync(scratchHome)));
+    assert.match(fs.readFileSync(path.join(scratchHome, 'config.yaml'), 'utf8'), /platform_toolsets:\n  acp: \[\]/);
+    const sessionLine = lines.find((l) => l.startsWith('IN ') && l.includes('"session/new"'));
+    const sessionMsg = JSON.parse(sessionLine.slice(3));
+    assert.equal(sessionMsg.params.cwd, path.join(scratchHome, 'cwd'));
+    assert.equal(sessionMsg.params.mcpServers.length, 16);
+  } finally {
+    entry.child.stdin.end();
+    entry.child.kill();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  if (scratchHome) assert.equal(fs.existsSync(scratchHome), false);
+});
+
+test('hermes-acp refuses remote workspace for non-local modes', async () => {
+  const dir = tempDir();
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'http', profile: 'cindy', hermesPath: '', sshHost: 'root@h', sshCwd: '/root',
+    baseUrl: 'https://example.test', allowInsecureHttp: false,
+  }, { settingsFile: settings });
+  const child = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js'), '--cindy-remote-workspace'], {
+    env: Object.assign({}, process.env, { HERMES_HARNESS_SETTINGS: settings }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (d) => { err += d.toString(); });
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  assert.notEqual(code, 0);
+  assert.match(err, /only supported in local or SSH Hermes mode/);
+});
+
+
+test('yaml sync updates provider and model base_url while preserving other config', () => {
+  const src = [
+    'model:',
+    '  default: deepseek-v4.1-flash',
+    '  provider: newapi',
+    '  base_url: https://old.example/v1',
+    '  api_mode: chat_completions',
+    'providers:',
+    '  newapi:',
+    '    base_url: https://old.example/v1',
+    '    api_mode: chat_completions',
+    '    name: newapi',
+    '  other:',
+    '    base_url: http://other/v1',
+    'voice:',
+    '  voice_chat_mode: chained',
+    '',
+  ].join('\n');
+  assert.equal(yamlSync.getScalar(src, ['model', 'base_url']), 'https://old.example/v1');
+  let out = yamlSync.setScalar(src, ['providers', 'newapi', 'base_url'], 'http://10.1.1.22:3000/v1');
+  out = yamlSync.setScalar(out, ['model', 'base_url'], 'http://10.1.1.22:3000/v1');
+  assert.equal(yamlSync.getScalar(out, ['model', 'base_url']), 'http://10.1.1.22:3000/v1');
+  assert.equal(yamlSync.getScalar(out, ['providers', 'newapi', 'base_url']), 'http://10.1.1.22:3000/v1');
+  assert.equal(yamlSync.getScalar(out, ['providers', 'other', 'base_url']), 'http://other/v1');
+  assert.match(out, /voice:\n  voice_chat_mode: chained/);
+  assert.match(out, /api_mode: chat_completions/);
+});
+
+test('worker syncProvider writes Cindy baseUrl into the Hermes profile config', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const configFile = path.join(profileDir, 'config.yaml');
+  fs.writeFileSync(configFile, [
+    'model:',
+    '  default: deepseek-v4.1-flash',
+    '  provider: newapi',
+    '  base_url: https://old.example/v1',
+    '  key_env: HERMES_CUSTOM_NEWAPI_API_KEY',
+    'providers:',
+    '  newapi:',
+    '    base_url: https://old.example/v1',
+    '    name: newapi',
+    'voice:',
+    '  voice_chat_mode: chained',
+    '',
+  ].join('\n'));
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'local', profile: 'work', hermesPath: '', sshHost: 'root@h', sshCwd: '/root',
+    baseUrl: '', allowInsecureHttp: false, cindyProviderId: 'newapi',
+  }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const res = await worker.call('syncProvider', { providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' });
+    assert.equal(res.result.ok, true);
+    assert.equal(res.result.changed, true);
+    const text = fs.readFileSync(configFile, 'utf8');
+    assert.equal(yamlSync.getScalar(text, ['model', 'base_url']), 'http://10.1.1.22:3000/v1');
+    assert.equal(yamlSync.getScalar(text, ['providers', 'newapi', 'base_url']), 'http://10.1.1.22:3000/v1');
+    assert.match(text, /voice:\n  voice_chat_mode: chained/);
+    assert.match(text, /key_env: HERMES_CUSTOM_NEWAPI_API_KEY/);
+    const again = await worker.call('syncProvider', { providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' });
+    assert.equal(again.result.ok, true);
+    assert.equal(again.result.changed, false);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('worker syncFromCindy reads the Cindy custom_providers table read-only', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const cindyData = path.join(dir, 'CindyData');
+  const ownerDir = path.join(cindyData, 'owners', 'owner-test');
+  fs.mkdirSync(ownerDir, { recursive: true });
+  const dbPath = path.join(cindyData, 'cindy-test.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text DEFAULT \'{}\' NOT NULL, sort_order integer DEFAULT 0 NOT NULL, created_at integer NOT NULL, updated_at integer NOT NULL, auth text)');
+  db.prepare('INSERT INTO custom_providers (id,name,runtimes,sort_order,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+    .run('newapi', 'Locl-API', JSON.stringify({ pi: { baseUrl: 'http://10.1.1.22:3000/v1' } }), 0, 1, 1);
+  db.close();
+
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const configFile = path.join(profileDir, 'config.yaml');
+  fs.writeFileSync(configFile, 'model:\n  default: deepseek-v4.1-flash\n  provider: newapi\n  base_url: https://old.example/v1\nproviders:\n  newapi:\n    base_url: https://old.example/v1\n    name: newapi\n');
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'local', profile: 'work', hermesPath: '', sshHost: 'root@h', sshCwd: '/root',
+    baseUrl: '', allowInsecureHttp: false, cindyProviderId: 'newapi',
+  }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindyData });
+  try {
+    const res = await worker.call('syncFromCindy', {});
+    assert.equal(res.result.ok, true);
+    assert.equal(res.result.changed, true);
+    assert.equal(res.result.providerId, 'newapi');
+    assert.equal(res.result.baseUrl, 'http://10.1.1.22:3000/v1');
+    const text = fs.readFileSync(configFile, 'utf8');
+    assert.equal(yamlSync.getScalar(text, ['model', 'base_url']), 'http://10.1.1.22:3000/v1');
+    assert.equal(yamlSync.getScalar(text, ['providers', 'newapi', 'base_url']), 'http://10.1.1.22:3000/v1');
+    const missing = await worker.call('syncProvider', { providerId: 'none', baseUrl: 'not-a-url' });
+    assert.equal(missing.result.ok, false);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('paths resolve platform settings/data directories and environment overrides', () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+
+  const mac = paths.settingsFilePath({ home, platform: 'darwin', env: {} });
+  assert.equal(mac, path.join(home, 'Library', 'Application Support', 'cindy-hermes', 'settings.json'));
+  const linux = paths.settingsFilePath({ home, platform: 'linux', env: { XDG_DATA_HOME: path.join(dir, 'xdg') } });
+  assert.equal(linux, path.join(dir, 'xdg', 'cindy-hermes', 'settings.json'));
+  const win = paths.settingsFilePath({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'appdata') } });
+  assert.equal(win, path.join(dir, 'appdata', 'cindy-hermes', 'settings.json'));
+
+  const explicit = paths.settingsFilePath({ home, platform: 'darwin', env: { HERMES_HARNESS_SETTINGS: path.join(dir, 's.json') } });
+  assert.equal(explicit, path.join(dir, 's.json'));
+  const dataDir = paths.settingsFilePath({ home, platform: 'darwin', env: { HERMES_HARNESS_DATA_DIR: path.join(dir, 'data') } });
+  assert.equal(dataDir, path.join(dir, 'data', 'settings.json'));
+
+  // Existing legacy ~/.local/share settings are reused when the platform path does not exist yet.
+  const legacy = path.join(home, '.local', 'share', 'cindy-hermes', 'settings.json');
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, '{}\n');
+  assert.equal(paths.settingsFilePath({ home, platform: 'darwin', env: {} }), legacy);
+  fs.mkdirSync(path.dirname(mac), { recursive: true });
+  fs.writeFileSync(mac, '{}\n');
+  assert.equal(paths.settingsFilePath({ home, platform: 'darwin', env: {} }), mac);
+
+  assert.equal(paths.runtimeFilePath({ home, platform: 'darwin', env: {} }), path.join(path.dirname(mac), 'runtime.json'));
+  assert.equal(paths.runtimeFilePath({ home, platform: 'darwin', env: { HERMES_HARNESS_RUNTIME: path.join(dir, 'rt.json') } }), path.join(dir, 'rt.json'));
+});
+
+test('paths resolve Hermes home, profile configs and executable candidates', () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  assert.equal(paths.hermesHome({ home, env: {} }), path.join(home, '.hermes'));
+  assert.equal(paths.hermesHome({ home, env: { HERMES_HOME: path.join(dir, 'custom-hermes') } }), path.join(dir, 'custom-hermes'));
+  assert.equal(paths.profileDir('default', { home, env: {} }), path.join(home, '.hermes'));
+  assert.equal(paths.profileDir('work', { home, env: {} }), path.join(home, '.hermes', 'profiles', 'work'));
+  assert.equal(paths.profileConfigPath('work', { home, env: {} }), path.join(home, '.hermes', 'profiles', 'work', 'config.yaml'));
+
+  const macCandidates = paths.hermesExecutableCandidates({ home, platform: 'darwin', env: { PATH: '/usr/bin' } });
+  assert.equal(macCandidates[0], path.join(home, '.local', 'bin', 'hermes'));
+  assert.ok(macCandidates.includes('/opt/homebrew/bin/hermes'));
+  assert.ok(macCandidates.includes('/usr/bin/hermes'));
+  const winCandidates = paths.hermesExecutableCandidates({ home, platform: 'win32', env: { LOCALAPPDATA: path.join(dir, 'local'), APPDATA: path.join(dir, 'roaming'), PATH: '' } });
+  assert.ok(winCandidates.includes(path.join(dir, 'local', 'Programs', 'hermes', 'hermes.exe')));
+  assert.ok(winCandidates.includes(path.join(dir, 'roaming', 'npm', 'hermes.cmd')));
+
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'work'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), 'model: {}\n');
+  fs.writeFileSync(path.join(home, '.hermes', 'profiles', 'work', 'config.yaml'), 'model: {}\n');
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'cindy'), { recursive: true });
+  const profiles = paths.listHermesProfiles({ home, env: {} });
+  assert.deepEqual(profiles, [
+    { id: 'default', exists: true },
+    { id: 'work', exists: true },
+  ]);
+});
+
+test('paths resolve Cindy data dirs and non-empty database candidates newest first', () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const cindy = path.join(home, 'Library', 'Application Support', 'Cindy');
+  const ownerDir = path.join(cindy, 'owners', 'owner-test');
+  fs.mkdirSync(ownerDir, { recursive: true });
+  const topDb = path.join(cindy, 'cindy-top.db');
+  const oldDb = path.join(cindy, 'cindy-old.db');
+  const ownerDb = path.join(ownerDir, 'cindy-owner.db');
+  const emptyDb = path.join(cindy, 'cindy-empty.db');
+  fs.writeFileSync(topDb, 'x');
+  fs.writeFileSync(oldDb, 'x');
+  fs.writeFileSync(ownerDb, 'x');
+  fs.writeFileSync(emptyDb, '');
+  const now = Date.now() / 1000;
+  fs.utimesSync(oldDb, now - 100, now - 100);
+  fs.utimesSync(ownerDb, now - 50, now - 50);
+  fs.utimesSync(topDb, now, now);
+
+  assert.deepEqual(paths.cindyDataDirs({ home, platform: 'darwin', env: {} }), [cindy]);
+  const custom = paths.cindyDataDirs({ home, platform: 'linux', env: { CINDY_DATA_DIR: '/one:/two', XDG_CONFIG_HOME: '/cfg' } });
+  assert.deepEqual(custom, ['/one', '/two', '/cfg/Cindy']);
+  const candidates = paths.cindyDbCandidates({ home, platform: 'darwin', env: {} });
+  assert.deepEqual(candidates, [topDb, ownerDb, oldDb]);
+  const winDirs = paths.cindyDataDirs({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'roaming'), LOCALAPPDATA: path.join(dir, 'local') } });
+  assert.deepEqual(winDirs, [path.join(dir, 'roaming', 'Cindy'), path.join(dir, 'local', 'Cindy')]);
+});
+
+test('worker reports missing SSH target clearly when SSH host is empty', async () => {
+  const dir = tempDir();
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'ssh', profile: 'cindy', sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: dir, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const status = await worker.call('status');
+    assert.equal(status.result.ok, false);
+    assert.match(status.result.error, /SSH target is not configured/);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('logic page serializes sync and exposes structured sync diagnostics', async () => {
+  const vm = require('node:vm');
+  let hostHandler = null;
+  const posted = [];
+  const sent = [];
+  const putBodies = [];
+  let syncCalls = 0;
+  let failSync = false;
+  let activeSyncs = 0;
+  let maxActiveSyncs = 0;
+  const started = [];
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; FakeBroadcastChannel.last = this; }
+    postMessage(msg) { posted.push(msg); }
+    close() { this.closed = true; }
+  }
+  const context = {
+    console,
+    Date,
+    Math,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    BroadcastChannel: FakeBroadcastChannel,
+    cindy: {
+      node: {
+        async request(req) {
+          if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+          if (req.method === 'models') return { ok: true, result: [] };
+          if (req.method === 'http/configure') return { ok: true, result: { ok: false, active: false } };
+          if (req.method === 'setConfig') return { ok: true, result: { ok: true, config: Object.assign({}, req.params) } };
+          if (req.method === 'getConfig') return { ok: true, result: {} };
+          if (req.method === 'syncFromCindy') {
+            syncCalls += 1;
+            activeSyncs += 1;
+            maxActiveSyncs = Math.max(maxActiveSyncs, activeSyncs);
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            activeSyncs -= 1;
+            if (failSync) return { ok: true, result: { ok: false, error: 'provider-not-found', providerId: 'newapi' } };
+            return { ok: true, result: { ok: true, source: 'cindy', changed: false, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' } };
+          }
+          return { ok: false, message: 'unknown' };
+        },
+      },
+      onHostMessage(fn) { hostHandler = fn; },
+      async send(payload) { sent.push(payload); },
+      host: { async call() { return { content: [{ type: 'text', text: '{}' }] }; } },
+    },
+    async fetch(url, opts) {
+      if (url === '/harnesses' && opts && opts.method === 'PUT') {
+        putBodies.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, async text() { return ''; } };
+      }
+      return { ok: true, status: 200, async text() { return ''; } };
+    },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8'), context, { filename: 'main.js' });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(syncCalls >= 1);
+  assert.equal(maxActiveSyncs, 1);
+
+  // Concurrent status tool and config save must not overlap worker sync requests.
+  const channel = FakeBroadcastChannel.last;
+  const toolPromise = hostHandler({ type: 'tool-call', tool: 'hermes_status', callId: 'call-1' });
+  const savePromise = channel.onmessage({ data: { type: 'config-save', reqId: 'save-concurrent', config: { mode: 'local', profile: 'work' } } });
+  await Promise.all([toolPromise, savePromise]);
+  assert.equal(maxActiveSyncs, 1);
+  const toolResult = sent.find((m) => m.type === 'tool-result' && m.callId === 'call-1');
+  assert.ok(toolResult && toolResult.ok);
+  assert.equal(toolResult.result.sync.ok, true);
+  assert.equal(toolResult.result.sync.status, 'ok');
+  assert.equal(typeof toolResult.result.sync.lastAttemptAt, 'number');
+  assert.equal(typeof toolResult.result.sync.lastSuccessAt, 'number');
+  assert.equal(toolResult.result.sync.failureCount, 0);
+  assert.equal(toolResult.result.publish.sync.status, 'ok');
+  const saved = posted.find((m) => m.reqId === 'save-concurrent');
+  assert.equal(saved.ok, true);
+  assert.equal(saved.sync.status, 'ok');
+
+  // Refresh requested is not suppressed by the publish throttle.
+  const putCountBefore = putBodies.length;
+  await hostHandler({ type: 'harnesses-refresh-requested' });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(putBodies.length > putCountBefore);
+
+  // A failed sync is reported and increments failureCount; a later success resets it.
+  failSync = true;
+  await hostHandler({ type: 'tool-call', tool: 'hermes_status', callId: 'call-2' });
+  const failed = sent.find((m) => m.type === 'tool-result' && m.callId === 'call-2');
+  assert.ok(failed && failed.ok);
+  assert.equal(failed.result.sync.ok, false);
+  assert.equal(failed.result.sync.status, 'error');
+  assert.equal(failed.result.sync.error, 'provider-not-found');
+  assert.ok(failed.result.sync.failureCount >= 1);
+  assert.equal(failed.result.sync.lastError, 'provider-not-found');
+
+  failSync = false;
+  await hostHandler({ type: 'tool-call', tool: 'hermes_status', callId: 'call-3' });
+  const recovered = sent.find((m) => m.type === 'tool-result' && m.callId === 'call-3');
+  assert.equal(recovered.result.sync.status, 'ok');
+  assert.equal(recovered.result.sync.failureCount, 0);
+  assert.equal(recovered.result.sync.lastError, null);
+});
+
+test('HTTP ACP parses chunked CRLF multi-line SSE and aborts cancelled streams', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const settings = path.join(dir, 'settings.json');
+  const runtime = path.join(dir, 'runtime.json');
+  const remoteLog = [];
+  let stopCalls = 0;
+  let cancelReadyResolve = null;
+  const cancelReady = new Promise((resolve) => { cancelReadyResolve = resolve; });
+  let cancelStreamRes = null;
+
+  const remote = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      remoteLog.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+      if (req.url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', version: '1.2.3' }));
+        return;
+      }
+      if (req.url === '/v1/capabilities') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.api_server.capabilities' }));
+        return;
+      }
+      if (req.url === '/api/model/options') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ model: 'm1', provider: 'newapi', providers: [{ slug: 'newapi', is_current: true, models: ['m1'] }] }));
+        return;
+      }
+      if (req.url === '/api/sessions' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ session: { id: 'remote-s2' } }));
+        return;
+      }
+      if (req.url === '/api/sessions/remote-s2/chat/stream' && req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        if (body.includes('cancel-me')) {
+          res.write('event: run.started\r\ndata: {"run_id":"run2"}\r\n\r\n');
+          cancelStreamRes = res;
+          if (cancelReadyResolve) cancelReadyResolve();
+          return;
+        }
+        const chunks = [
+          '\uFEFF: keepalive\r\nid: 1\r\nevent: assistant.delta\r\ndata: {"event":"assistant.delta",\r\ndata: "delta":"Hel"}\r\n\r\n',
+          'event: assistant.delta\r\ndata: {"delta":"lo"}\r\n\r\n',
+          'retry: 1000\r\nevent: run.completed\r\ndata: {"event":"run.completed"}\r\n\r\ndata: [DONE]\r\n\r\n',
+        ];
+        let i = 0;
+        const sendNext = () => {
+          if (i >= chunks.length) { res.end(); return; }
+          res.write(chunks[i++]);
+          setTimeout(sendNext, 5);
+        };
+        sendNext();
+        return;
+      }
+      if (req.url === '/v1/runs/run2/stop' && req.method === 'POST') {
+        stopCalls += 1;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        if (cancelStreamRes) { try { cancelStreamRes.end(); } catch { /* ignore */ } }
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'not found' } }));
+    });
+  });
+  await new Promise((resolve) => remote.listen(0, '127.0.0.1', resolve));
+  const remoteUrl = 'http://127.0.0.1:' + remote.address().port;
+  const checked = config.validateConfig({
+    mode: 'http', profile: 'cindy', hermesPath: '', sshHost: '', sshCwd: '',
+    baseUrl: remoteUrl, allowInsecureHttp: true,
+  });
+  assert.equal(checked.ok, true);
+  config.writeConfig(checked.config, { settingsFile: settings });
+
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime });
+  let child = null;
+  try {
+    const cfgRes = await worker.call('http/configure', { token: 'remote-secret' });
+    assert.equal(cfgRes.result.ok, true);
+    child = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js')], {
+      env: Object.assign({}, process.env, { HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let buf = '';
+    const pending = new Map();
+    const notifications = [];
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString();
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.method) { notifications.push(msg); continue; }
+        const waiter = pending.get(msg.id);
+        if (waiter) { pending.delete(msg.id); waiter(msg); }
+      }
+    });
+    let seq = 0;
+    const rpc = (method, params) => new Promise((resolve, reject) => {
+      const id = ++seq;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error('rpc timeout: ' + method)); }, 10000);
+      pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    await rpc('initialize', { protocolVersion: 1 });
+    const created = await rpc('session/new', { cwd: '/tmp', mcpServers: [] });
+    assert.equal(created.result.sessionId, 'remote-s2');
+
+    const first = await rpc('session/prompt', { sessionId: 'remote-s2', prompt: 'chunk-me' });
+    assert.equal(first.result.stopReason, 'end_turn');
+    const deltas = notifications
+      .filter((m) => m.method === 'session/update' && m.params.sessionUpdate === 'agent_message_chunk')
+      .map((m) => m.params.content.text).join('');
+    assert.equal(deltas, 'Hello');
+
+    const promptPromise = rpc('session/prompt', { sessionId: 'remote-s2', prompt: 'cancel-me' });
+    await cancelReady;
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'remote-s2' } }) + '\n');
+    const cancelled = await promptPromise;
+    assert.equal(cancelled.result.stopReason, 'cancelled');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(stopCalls, 1);
+    assert.ok(remoteLog.filter((r) => r.url.startsWith('/v1/runs/')).every((r) => r.auth === 'Bearer remote-secret'));
+  } finally {
+    if (child) { child.stdin.end(); child.kill(); }
+    worker.stop();
+    remote.close();
+  }
+});
+
+
+test('logic page periodic sync uses jittered exponential backoff and stops on pagehide', async () => {
+  const vm = require('node:vm');
+  let failSync = false;
+  let channelObj = null;
+  const listeners = {};
+  const timers = new Map();
+  const delays = [];
+  let nextTimer = 1;
+  class FakeBroadcastChannel {
+    constructor() { channelObj = this; }
+    postMessage() {}
+    close() { this.closed = true; }
+  }
+  const context = {
+    console,
+    Date,
+    Math,
+    JSON,
+    BroadcastChannel: FakeBroadcastChannel,
+    window: {
+      addEventListener(name, fn) { listeners[name] = fn; },
+    },
+    setTimeout(fn, delay) {
+      const id = nextTimer++;
+      timers.set(id, fn);
+      delays.push(delay);
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    cindy: {
+      node: {
+        async request(req) {
+          if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+          if (req.method === 'models') return { ok: true, result: [] };
+          if (req.method === 'http/configure') return { ok: true, result: { ok: false, active: false } };
+          if (req.method === 'syncFromCindy') {
+            if (failSync) return { ok: true, result: { ok: false, error: 'db-busy' } };
+            return { ok: true, result: { ok: true, source: 'cindy', changed: false, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' } };
+          }
+          return { ok: false, message: 'unknown' };
+        },
+      },
+      onHostMessage() {},
+      async send() {},
+    },
+    async fetch() { return { ok: true, status: 200, async text() { return ''; } }; },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8'), context, { filename: 'main.js' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(timers.size, 1);
+  assert.ok(delays[delays.length - 1] >= 51000 && delays[delays.length - 1] <= 69000);
+
+  failSync = true;
+  const runTimers = async () => {
+    const entries = Array.from(timers.entries());
+    timers.clear();
+    for (const [, fn] of entries) await fn();
+    await new Promise((r) => setTimeout(r, 50));
+  };
+  await runTimers();
+  // 60s base doubles to 120s on the first failure, with ±15% jitter.
+  assert.ok(delays[delays.length - 1] >= 102000 && delays[delays.length - 1] <= 138000);
+
+  failSync = false;
+  await runTimers();
+  assert.ok(delays[delays.length - 1] >= 51000 && delays[delays.length - 1] <= 69000);
+
+  assert.ok(typeof listeners.pagehide === 'function');
+  listeners.pagehide();
+  assert.equal(timers.size, 0);
+  assert.equal(channelObj.closed, true);
+});
+
+
+test('config validates SSH port, identity, ProxyJump, remote hermes path and extra args', () => {
+  const defaults = config.readConfig({ settingsFile: path.join(tempDir(), 'none.json'), env: {} });
+  assert.equal(defaults.sshPort, '');
+  assert.equal(defaults.sshIdentityFile, '');
+  assert.equal(defaults.sshProxyJump, '');
+  assert.equal(defaults.sshHermesPath, '');
+  assert.equal(defaults.sshExtraArgs, '');
+
+  const ok = config.validateConfig({
+    mode: 'ssh', profile: 'cindy', sshHost: 'root@10.1.1.55',
+    sshPort: '2222', sshIdentityFile: '~/.ssh/id_ed25519',
+    sshProxyJump: 'jump@bastion:22', sshHermesPath: '/opt/hermes/bin/hermes',
+    sshExtraArgs: '-4 -o ConnectTimeout=10 -o "StrictHostKeyChecking=accept-new"',
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.config.sshPort, '2222');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshPort: '0' }).error, 'invalid-sshPort');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshPort: '70000' }).error, 'invalid-sshPort');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshIdentityFile: '.ssh/id' }).error, 'invalid-sshIdentityFile');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshProxyJump: '-oProxyCommand=id' }).error, 'invalid-sshProxyJump');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshHermesPath: 'hermes;rm -rf /' }).error, 'invalid-sshHermesPath');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshExtraArgs: '-o ProxyCommand=id' }).error, 'invalid-sshExtraArgs');
+  assert.equal(config.validateConfig({ mode: 'ssh', profile: 'cindy', sshHost: 'u@h', sshExtraArgs: '-L 8080:localhost:80' }).error, 'invalid-sshExtraArgs');
+});
+
+test('ssh argument builder expands identity and rejects unsafe extra arguments', () => {
+  const dir = tempDir();
+  const args = ssh.buildSshArgs({
+    sshHost: 'root@10.1.1.55', sshPort: '2222', sshIdentityFile: '~/.ssh/id_ed25519',
+    sshProxyJump: 'jump@bastion:22', sshExtraArgs: '-4 -o ConnectTimeout=10',
+    sshHermesPath: '/opt/hermes/bin/hermes',
+  }, ssh.remoteHermesCommand({ sshHermesPath: '/opt/hermes/bin/hermes' }, ['acp']), { home: dir, env: {} });
+  assert.equal(args[args.indexOf('-p') + 1], '2222');
+  assert.equal(args[args.indexOf('-i') + 1], path.join(dir, '.ssh', 'id_ed25519'));
+  assert.equal(args[args.indexOf('-J') + 1], 'jump@bastion:22');
+  assert.ok(args.includes('-4'));
+  assert.equal(args[args.lastIndexOf('-o') + 1], 'ConnectTimeout=10');
+  assert.equal(args[args.length - 2], 'root@10.1.1.55');
+  assert.equal(args[args.length - 1], "'/opt/hermes/bin/hermes' acp");
+  assert.equal(ssh.parseSshExtraArgs('-4 -o ConnectTimeout=10').ok, true);
+  assert.equal(ssh.parseSshExtraArgs('-o ProxyCommand=id').ok, false);
+  assert.equal(ssh.parseSshExtraArgs('-J other').ok, false);
+  assert.equal(ssh.parseSshExtraArgs('"unclosed').ok, false);
+  assert.equal(ssh.parseRemoteHome('/home/tester\n'), '/home/tester');
+  assert.equal(ssh.parseRemoteHome('relative/path'), '');
+  assert.equal(ssh.parseRemoteHome(''), '');
+  assert.deepEqual(ssh.remoteProfileArgs({ sshProfile: '' }), []);
+  assert.deepEqual(ssh.remoteProfileArgs({ sshProfile: 'default' }), []);
+  assert.deepEqual(ssh.remoteProfileArgs({ sshProfile: 'work' }), ['-p', 'work']);
+  assert.equal(ssh.remoteHermesCommand({ sshHermesPath: '~/bin/hermes' }, ['acp']), '\"$HOME\"/\'bin/hermes\' acp');
+  assert.match(ssh.remoteStatusCommand({ sshProfile: 'work' }), /hermes -p work acp --check/);
+});
+
+test('worker discovers local ACP models, publishes them and caches repeated lookups', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-models');
+  const log = path.join(dir, 'models.log');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+      sessionId: 'models-s1',
+      models: {
+        currentModelId: 'custom:newapi:deepseek-v4.1-flash',
+        availableModels: [
+          { modelId: 'custom:newapi:deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', description: 'Provider: newapi • current' },
+          { modelId: 'custom:newapi:Qwen4-35B-A3B', name: 'Qwen4-35B-A3B', description: 'Provider: newapi' },
+          { modelId: 'custom:newapi:deepseek-v4.1-flash', name: 'duplicate' },
+        ],
+      },
+    } }));
+  }
+});
+`;
+  writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const first = await worker.call('models');
+    assert.equal(first.result.length, 2);
+    assert.deepEqual(first.result[0], {
+      id: 'custom:newapi:deepseek-v4.1-flash',
+      name: 'deepseek-v4.1-flash',
+      description: 'Provider: newapi • current',
+    });
+    assert.equal(first.result[1].id, 'custom:newapi:Qwen4-35B-A3B');
+    const second = await worker.call('models');
+    assert.deepEqual(second.result, first.result);
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).filter((l) => l.startsWith('ARGV '));
+    assert.equal(lines.length, 1);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker discovers SSH ACP models with full SSH parameters', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(dir, 'ssh-models.log');
+  const fakeSsh = path.join(binDir, 'ssh');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+if (String(args[args.length - 1] || '').includes('printf %s')) { console.log('/home/tester'); process.exit(0); }
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    fs.appendFileSync(${JSON.stringify(log)}, 'NEW ' + JSON.stringify(msg.params) + '\\n');
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+      sessionId: 'ssh-s1',
+      models: { availableModels: [{ modelId: 'custom:newapi:deepseek-v4.1-flash', name: 'deepseek-v4.1-flash' }] },
+    } }));
+  }
+});
+`;
+  writeExecutable(fakeSsh, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'ssh', profile: 'cindy', hermesPath: '',
+    sshHost: 'root@10.1.1.55', sshCwd: '', sshPort: '2222',
+    sshIdentityFile: '~/.ssh/id_ed25519', sshProxyJump: 'jump@bastion:22',
+    sshHermesPath: '/opt/hermes/bin/hermes', sshExtraArgs: '-4 -o ConnectTimeout=10',
+  }, { settingsFile: settings });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings,
+    PATH: binDir + path.delimiter + process.env.PATH,
+  });
+  try {
+    const result = await worker.call('models');
+    assert.deepEqual(result.result, [{ id: 'custom:newapi:deepseek-v4.1-flash', name: 'deepseek-v4.1-flash' }]);
+    const logLines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const logged = logLines.filter((l) => l.startsWith('ARGV ')).map((l) => JSON.parse(l.slice(5)));
+    assert.equal(logged.length, 2);
+    const homeArgs = logged.find((a) => String(a[a.length - 1]).includes('printf %s'));
+    assert.ok(homeArgs);
+    const argv = logged.find((a) => a !== homeArgs);
+    assert.equal(argv[argv.indexOf('-p') + 1], '2222');
+    assert.equal(argv[argv.indexOf('-i') + 1], path.join(home, '.ssh', 'id_ed25519'));
+    assert.equal(argv[argv.indexOf('-J') + 1], 'jump@bastion:22');
+    assert.ok(argv.includes('-4'));
+    assert.equal(argv[argv.lastIndexOf('-o') + 1], 'ConnectTimeout=10');
+    assert.equal(argv[argv.length - 2], 'root@10.1.1.55');
+    assert.equal(argv[argv.length - 1], "'/opt/hermes/bin/hermes' acp");
+    const newParams = JSON.parse(logLines.find((l) => l.startsWith('NEW ')).slice(4));
+    assert.equal(newParams.cwd, '/home/tester');
+    assert.deepEqual(newParams.mcpServers, []);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('yaml sync preserves CRLF, comments and parses quoted scalars', () => {
+  const crlf = 'model:\r\n  provider: "newapi"\r\n  base_url: \'https://old.example/v1\' # keep this comment\r\nproviders:\r\n  newapi:\r\n    base_url: http://old.example/v1\r\n';
+  assert.equal(yamlSync.getScalar(crlf, ['model', 'base_url']), 'https://old.example/v1');
+  assert.equal(yamlSync.getScalar(crlf, ['providers', 'newapi', 'base_url']), 'http://old.example/v1');
+  const updated = yamlSync.setScalar(crlf, ['model', 'base_url'], 'http://10.1.1.22:3000/v1');
+  assert.ok(updated.includes('\r\n'));
+  assert.ok(updated.includes('# keep this comment'));
+  assert.equal(yamlSync.getScalar(updated, ['model', 'base_url']), 'http://10.1.1.22:3000/v1');
+  assert.equal(yamlSync.getScalar(updated, ['providers', 'newapi', 'base_url']), 'http://old.example/v1');
+
+  const noNewline = 'model:\n  base_url: https://old.example/v1';
+  assert.equal(yamlSync.setScalar(noNewline, ['model', 'base_url'], 'https://new.example/v1'), 'model:\n  base_url: https://new.example/v1');
+  const quoted = yamlSync.setScalar('model:\n  base_url: https://old.example/v1\n', ['model', 'base_url'], 'https://new.example/v1?x=1#y');
+  assert.equal(yamlSync.getScalar(quoted, ['model', 'base_url']), 'https://new.example/v1?x=1#y');
+  assert.match(quoted, /base_url: "https:\/\/new\.example\/v1\?x=1#y"/);
+});
+
+test('worker syncFromCindy reports missing database, schema drift and invalid base URL', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const missing = await worker.call('syncFromCindy', {});
+    assert.equal(missing.result.ok, false);
+    assert.equal(missing.result.error, 'cindy-db-not-found');
+
+    const { DatabaseSync } = require('node:sqlite');
+    const dbPath = path.join(cindy, 'cindy-test.db');
+    let db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL)');
+    db.close();
+    const schema = await worker.call('syncFromCindy', {});
+    assert.equal(schema.result.ok, false);
+    assert.equal(schema.result.error, 'cindy-schema-unsupported');
+
+    fs.unlinkSync(dbPath);
+    db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+    db.prepare('INSERT INTO custom_providers (id,name,runtimes) VALUES (?,?,?)').run('newapi', 'Locl-API', JSON.stringify({ pi: { baseUrl: 'not-a-url' } }));
+    db.close();
+    const invalid = await worker.call('syncFromCindy', {});
+    assert.equal(invalid.result.ok, false);
+    assert.equal(invalid.result.error, 'provider-base-url-invalid');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('settings translations stay in sync for all supported locales', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8');
+  const start = source.indexOf('var STR = {');
+  const end = source.indexOf('\n  };\n  var t = STR', start);
+  const objectText = source.slice(start + 'var STR = '.length, end + 4);
+  const table = new Function('return ' + objectText)();
+  const baseKeys = Object.keys(table.en).sort();
+  for (const lang of ['zh-CN', 'en', 'ja', 'ko']) {
+    const dict = table[lang];
+    assert.ok(dict, 'missing locale ' + lang);
+    assert.deepEqual(Object.keys(dict).sort(), baseKeys, 'top-level keys differ for ' + lang);
+    assert.deepEqual(Object.keys(dict.errors).sort(), Object.keys(table.en.errors).sort(), 'error keys differ for ' + lang);
+    assert.equal(typeof dict.models, 'function');
+  }
+});
+
+
+test('yaml mapping entries update model blocks while preserving existing metadata and CRLF', () => {
+  const text = 'providers:\r\n  newapi:\r\n    base_url: http://old/v1 # url comment\r\n    models:\r\n      keep-me:\r\n        context_window: 999\r\n      drop-me: {}\r\n';
+  assert.deepEqual(yamlSync.getMappingKeys(text, ['providers', 'newapi', 'models']), ['keep-me', 'drop-me']);
+  const existing = yamlSync.getMappingEntries(text, ['providers', 'newapi', 'models']);
+  const keep = existing.entries.find((e) => e.key === 'keep-me');
+  const updated = yamlSync.setMappingEntries(text, ['providers', 'newapi', 'models'], [keep, { key: 'new-model' }]);
+  assert.ok(updated.includes('\r\n'));
+  assert.deepEqual(yamlSync.getMappingKeys(updated, ['providers', 'newapi', 'models']), ['keep-me', 'new-model']);
+  assert.match(updated, /context_window: 999/);
+  assert.match(updated, /new-model: \{\}/);
+  assert.doesNotMatch(updated, /drop-me/);
+  assert.match(updated, /base_url: http:\/\/old\/v1 # url comment/);
+
+  const noModels = 'providers:\n  newapi:\n    base_url: http://old/v1\nmodel:\n  provider: newapi\n';
+  const created = yamlSync.setMappingEntries(noModels, ['providers', 'newapi', 'models'], [{ key: 'm1' }, { key: 'm2' }]);
+  assert.deepEqual(yamlSync.getMappingKeys(created, ['providers', 'newapi', 'models']), ['m1', 'm2']);
+  assert.equal(yamlSync.getScalar(created, ['model', 'provider']), 'newapi');
+});
+
+test('worker sync scopes preview and apply base_url, models and default model', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileFile = path.join(profileDir, 'config.yaml');
+  const original = 'model:\n  default: old-model\n  provider: newapi\n  base_url: https://old.example/v1\nproviders:\n  newapi:\n    base_url: https://old.example/v1\n    model: old-model\n    models:\n      deepseek-v4.1-flash:\n        context_window: 1234\n      old-model: {}\n';
+  fs.writeFileSync(profileFile, original);
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+  db.prepare('INSERT INTO custom_providers (id,name,runtimes) VALUES (?,?,?)').run('newapi', 'Locl-API', JSON.stringify({
+    pi: {
+      baseUrl: 'http://10.1.1.22:3000/v1',
+      models: [
+        { id: 'deepseek-v4.1-flash' }, { id: 'Qwen4-35B-A3B' },
+        { id: 'bge-m3' }, { id: 'laya-decision' },
+      ],
+    },
+  }));
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({
+    mode: 'local', profile: 'work', hermesPath: '', sshHost: '', sshCwd: '',
+    cindyProviderId: 'newapi', syncScope: 'url+models',
+  });
+  assert.equal(cfg.ok, true);
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    // Preview must not write the file.
+    const fullPreview = await worker.call('syncPreview', { providerId: 'newapi', syncScope: 'full' });
+    assert.equal(fullPreview.result.ok, true);
+    assert.equal(fullPreview.result.changed, true);
+    assert.equal(fullPreview.result.scope, 'full');
+    assert.deepEqual(fullPreview.result.models.added, ['Qwen4-35B-A3B']);
+    assert.deepEqual(fullPreview.result.models.removed, ['old-model']);
+    assert.deepEqual(fullPreview.result.models.kept, ['deepseek-v4.1-flash']);
+    assert.ok(fullPreview.result.changes.some((c) => c.kind === 'defaultModel' && c.to === 'deepseek-v4.1-flash'));
+    assert.ok(fullPreview.result.changes.some((c) => c.kind === 'providerModel' && c.to === 'deepseek-v4.1-flash'));
+    assert.equal(fs.readFileSync(profileFile, 'utf8'), original);
+
+    const urlPreview = await worker.call('syncPreview', { providerId: 'newapi', syncScope: 'url' });
+    assert.equal(urlPreview.result.ok, true);
+    assert.equal(urlPreview.result.models, null);
+    assert.ok(urlPreview.result.changes.every((c) => c.kind === 'baseUrl'));
+
+    // url+models applies base_url and model list but leaves the default model alone.
+    const applied = await worker.call('syncFromCindy', {});
+    assert.equal(applied.result.ok, true);
+    assert.equal(applied.result.changed, true);
+    assert.equal(applied.result.scope, 'url+models');
+    let text = fs.readFileSync(profileFile, 'utf8');
+    assert.equal(yamlSync.getScalar(text, ['providers', 'newapi', 'base_url']), 'http://10.1.1.22:3000/v1');
+    assert.equal(yamlSync.getScalar(text, ['model', 'base_url']), 'http://10.1.1.22:3000/v1');
+    assert.deepEqual(yamlSync.getMappingKeys(text, ['providers', 'newapi', 'models']), ['deepseek-v4.1-flash', 'Qwen4-35B-A3B']);
+    assert.match(text, /context_window: 1234/);
+    assert.equal(yamlSync.getScalar(text, ['model', 'default']), 'old-model');
+    assert.doesNotMatch(text, /bge-m3|laya-decision/);
+
+    // full mode reconciles a default model that is no longer in the model list.
+    config.writeConfig(Object.assign({}, cfg.config, { syncScope: 'full' }), { settingsFile: settings });
+    const full = await worker.call('syncFromCindy', {});
+    assert.equal(full.result.ok, true);
+    assert.equal(full.result.scope, 'full');
+    assert.ok(full.result.changes.some((c) => c.kind === 'defaultModel'));
+    text = fs.readFileSync(profileFile, 'utf8');
+    assert.equal(yamlSync.getScalar(text, ['model', 'default']), 'deepseek-v4.1-flash');
+    assert.equal(yamlSync.getScalar(text, ['providers', 'newapi', 'model']), 'deepseek-v4.1-flash');
+
+    // Second run is idempotent.
+    const again = await worker.call('syncFromCindy', {});
+    assert.equal(again.result.ok, true);
+    assert.equal(again.result.changed, false);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('hermes-acp entry omits -p for the default Hermes profile', async () => {
+  const dir = tempDir();
+  const bin = path.join(dir, 'hermes');
+  const log = path.join(dir, 'hermes.log');
+  fakeHermes(bin, log);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'default', hermesPath: bin }, { settingsFile: settings });
+  const entry = runEntry('hermes-acp.js', { HERMES_HARNESS_SETTINGS: settings }, []);
+  try {
+    await entry.send({ method: 'initialize', params: { protocolVersion: 1 } });
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('ARGV '));
+    assert.deepEqual(JSON.parse(lines[lines.length - 1].slice(5)), ['acp']);
+  } finally {
+    entry.child.stdin.end();
+    entry.child.kill();
+  }
+});
+
+test('worker lists local profiles and probes the local environment', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes');
+  const log = path.join(dir, 'hermes.log');
+  fakeHermes(bin, log);
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'cindy'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'work'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), 'model: {}\n');
+  fs.writeFileSync(path.join(home, '.hermes', 'profiles', 'cindy', 'config.yaml'), 'model: {}\n');
+  fs.writeFileSync(path.join(home, '.hermes', 'profiles', 'work', 'config.yaml'), 'model: {}\n');
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'default', hermesPath: bin }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const listed = await worker.call('listProfiles');
+    assert.equal(listed.result.ok, true);
+    assert.deepEqual(listed.result.profiles, [
+      { id: 'default', exists: true },
+      { id: 'cindy', exists: true },
+      { id: 'work', exists: true },
+    ]);
+    const probe = await worker.call('probeEnvironment', { config: { mode: 'local', profile: 'default', hermesPath: bin } });
+    assert.equal(probe.result.ok, true);
+    assert.equal(probe.result.mode, 'local');
+    assert.equal(probe.result.remoteWorkspace.supported, true);
+    assert.deepEqual(probe.result.checks.map((c) => c.id), ['profiles', 'hermes', 'acp']);
+    assert.ok(probe.result.checks.every((c) => c.ok));
+    const logLines = fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('ARGV ')).map((l) => JSON.parse(l.slice(5)));
+    assert.ok(logLines.some((a) => a.join(' ') === 'acp --check'));
+    const missing = await worker.call('probeEnvironment', { config: { mode: 'local', profile: 'missing', hermesPath: bin } });
+    assert.equal(missing.result.ok, false);
+    assert.equal(missing.result.checks.find((c) => c.id === 'profiles').error, 'profile-config-not-found');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker probes SSH environment with remote profiles and selected profile check', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(dir, 'ssh-probe.log');
+  const fakeSsh = path.join(binDir, 'ssh');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+const last = String(args[args.length - 1] || '');
+if (last.includes('PROFILE=') || last.includes('HOME=')) {
+  console.log('HOME=/home/tester');
+  console.log('HERMES=/opt/hermes/bin/hermes');
+  console.log('VERSION=Hermes Agent v1.2.3');
+  console.log('ACP=Hermes ACP check OK');
+  console.log('PROFILE=default');
+  console.log('PROFILE=work');
+  process.exit(0);
+}
+process.exit(1);
+`;
+  writeExecutable(fakeSsh, script);
+  const settings = path.join(dir, 'settings.json');
+  const base = {
+    mode: 'ssh', profile: 'cindy', hermesPath: '', sshHost: 'root@10.1.1.55', sshCwd: '',
+    sshPort: '2222', sshHermesPath: '/opt/hermes/bin/hermes', sshProfile: 'work',
+  };
+  config.writeConfig(base, { settingsFile: settings });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings,
+    PATH: binDir + path.delimiter + process.env.PATH,
+  });
+  try {
+    const probe = await worker.call('probeEnvironment', { config: base });
+    assert.equal(probe.result.ok, true);
+    assert.equal(probe.result.mode, 'ssh');
+    assert.equal(probe.result.home, '/home/tester');
+    assert.equal(probe.result.version, 'Hermes Agent v1.2.3');
+    assert.deepEqual(probe.result.profiles, ['default', 'work']);
+    assert.equal(probe.result.remoteWorkspace.supported, false);
+    assert.deepEqual(probe.result.checks.map((c) => c.id), ['home', 'hermes', 'profiles', 'acp']);
+    assert.ok(probe.result.checks.every((c) => c.ok));
+    const logged = JSON.parse(fs.readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('ARGV ')).slice(5));
+    assert.equal(logged[logged.indexOf('-p') + 1], '2222');
+    assert.ok(String(logged[logged.length - 1]).includes('PROFILE='));
+
+    const missing = await worker.call('probeEnvironment', { config: Object.assign({}, base, { sshProfile: 'missing' }) });
+    assert.equal(missing.result.ok, false);
+    assert.equal(missing.result.checks.find((c) => c.id === 'profiles').error, 'ssh-profile-not-found');
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('worker diagnostics center collects checks and builds a redacted report', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  provider: newapi\n  base_url: https://old.example/v1\n  default: deepseek-v4.1-flash\nproviders:\n  newapi:\n    base_url: https://old.example/v1\n');
+  const bin = path.join(dir, 'hermes-diag');
+  const script = `#!${process.execPath}
+const readline = require('readline');
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('Hermes ACP check OK'); process.exit(0); }
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  else if (msg.method === 'session/new') console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+    sessionId: 'diag-s1',
+    models: { availableModels: [{ modelId: 'custom:newapi:deepseek-v4.1-flash', name: 'deepseek-v4.1-flash' }] },
+  } }));
+});
+`;
+  writeExecutable(bin, script);
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+  db.prepare('INSERT INTO custom_providers (id,name,runtimes) VALUES (?,?,?)').run('newapi', 'Locl-API', JSON.stringify({
+    pi: { baseUrl: 'http://10.1.1.22:3000/v1', models: [{ id: 'deepseek-v4.1-flash' }] },
+  }));
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({
+    mode: 'local', profile: 'work', hermesPath: bin, sshHost: '', sshCwd: '',
+    cindyProviderId: 'newapi', syncScope: 'url',
+  });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const diag = await worker.call('runDiagnostics', { config: {} });
+    assert.equal(diag.result.ok, true);
+    assert.equal(diag.result.mode, 'local');
+    assert.equal(diag.result.pluginVersion, '1.8.0');
+    assert.deepEqual(diag.result.checks.map((c) => c.id), [
+      'profiles', 'hermes', 'acp', 'profileConfig', 'cindyProvider', 'sync', 'modelDiscovery', 'mcp',
+    ]);
+    assert.ok(diag.result.checks.every((c) => c.ok));
+    assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '1 models');
+    assert.equal(diag.result.remoteWorkspace.supported, true);
+    assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
+    assert.match(diag.result.report, /pluginVersion: 1\.8\.0/);
+    assert.match(diag.result.report, /- \[OK\] profileConfig:/);
+    assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
+    assert.ok(!diag.result.report.includes('identity'));
+
+    const invalid = await worker.call('runDiagnostics', { config: { profile: 'bad name' } });
+    assert.equal(invalid.result.ok, false);
+    assert.equal(invalid.result.error, 'invalid-profile');
+    assert.match(invalid.result.report, /overall: failed/);
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('hermes-acp entry in ssh remote workspace creates and cleans remote profile', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(dir, 'ssh-remote.log');
+  const fakeSsh = path.join(binDir, 'ssh');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+const last = String(args[args.length - 1] || '');
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+if (last.includes('platform_toolsets') && last.includes('cindy-remote-')) {
+  console.log('HOME=/home/tester');
+  console.log('PROFILE=work');
+  console.log('SCRATCH=/home/tester/.hermes/profiles/cindy-remote-abcdef123456');
+  console.log('CWD=/home/tester/.hermes/profiles/cindy-remote-abcdef123456/cwd');
+  process.exit(0);
+}
+if (last.startsWith('rm -rf -- ')) {
+  fs.appendFileSync(${JSON.stringify(log)}, 'CLEANUP\\n');
+  process.exit(0);
+}
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  fs.appendFileSync(${JSON.stringify(log)}, 'IN ' + line + '\\n');
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'remote-s1' } }));
+  } else if (msg.method === 'session/prompt') {
+    if (JSON.stringify(msg.params || {}).includes('trigger')) {
+      console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+        sessionId: msg.params.sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'terminal: ls', kind: 'execute' },
+      } }));
+    } else {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }));
+    }
+  } else if (msg.id !== undefined) {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+  }
+});
+`;
+  writeExecutable(fakeSsh, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'ssh', profile: 'cindy', hermesPath: '', sshHost: 'root@10.1.1.55', sshCwd: '',
+    sshPort: '2222', sshProfile: 'work',
+  }, { settingsFile: settings });
+  const env = { HOME: home, HERMES_HARNESS_SETTINGS: settings, PATH: binDir + path.delimiter + process.env.PATH };
+  const entry = runEntry('hermes-acp.js', env, [], null, ['--cindy-remote-workspace']);
+  try {
+    const init = await entry.send({ method: 'initialize', params: { protocolVersion: 1 } });
+    assert.equal(init.result.agentCapabilities.mcpCapabilities.http, true);
+    const servers = Array.from({ length: 17 }, (_, i) => ({ name: 'cindy_' + i, type: 'http', url: 'http://127.0.0.1/' + i }));
+    const created = await entry.send({ method: 'session/new', params: { cwd: '/Users/local/project', mcpServers: servers } });
+    assert.equal(created.result.sessionId, 'remote-s1');
+    const prompt = await entry.send({ method: 'session/prompt', params: { sessionId: 'remote-s1', prompt: [{ type: 'text', text: 'hello' }] } });
+    assert.equal(prompt.result.stopReason, 'end_turn');
+
+    const logLines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const argvLines = logLines.filter((l) => l.startsWith('ARGV ')).map((l) => JSON.parse(l.slice(5)));
+    assert.equal(argvLines.length, 2);
+    const prepareArgv = argvLines[0];
+    assert.equal(prepareArgv[prepareArgv.indexOf('-p') + 1], '2222');
+    assert.equal(prepareArgv[prepareArgv.length - 2], 'root@10.1.1.55');
+    assert.match(prepareArgv[prepareArgv.length - 1], /PROFILE='work'/);
+    assert.match(prepareArgv[prepareArgv.length - 1], /platform_toolsets/);
+    const acpArgv = argvLines[1];
+    assert.equal(acpArgv[acpArgv.length - 2], 'root@10.1.1.55');
+    assert.equal(acpArgv[acpArgv.length - 1],
+      "cd '/home/tester/.hermes/profiles/cindy-remote-abcdef123456/cwd' && HERMES_HOME='/home/tester/.hermes/profiles/cindy-remote-abcdef123456' exec hermes acp");
+    const sessionLine = logLines.find((l) => l.startsWith('IN ') && l.includes('"session/new"'));
+    const sessionParams = JSON.parse(sessionLine.slice(3)).params;
+    assert.equal(sessionParams.cwd, '/home/tester/.hermes/profiles/cindy-remote-abcdef123456/cwd');
+    assert.equal(sessionParams.mcpServers.length, 16);
+    assert.ok(sessionParams.mcpServers.every((srv) => srv && srv.name && srv.name.startsWith('cindy_')));
+  } finally {
+    entry.child.stdin.end();
+    entry.child.kill();
+  }
+  for (let i = 0; i < 50; i++) {
+    if (fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('CLEANUP')) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.match(fs.readFileSync(log, 'utf8'), /CLEANUP/);
+});
+
+test('hermes-acp ssh remote workspace blocks non-MCP tool calls and cleans up', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(dir, 'ssh-violation.log');
+  const fakeSsh = path.join(binDir, 'ssh');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const readline = require('readline');
+const args = process.argv.slice(2);
+const last = String(args[args.length - 1] || '');
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+if (last.includes('platform_toolsets') && last.includes('cindy-remote-')) {
+  console.log('HOME=/home/tester');
+  console.log('PROFILE=default');
+  console.log('SCRATCH=/home/tester/.hermes/profiles/cindy-remote-abcdef123456');
+  console.log('CWD=/home/tester/.hermes/profiles/cindy-remote-abcdef123456/cwd');
+  process.exit(0);
+}
+if (last.startsWith('rm -rf -- ')) {
+  fs.appendFileSync(${JSON.stringify(log)}, 'CLEANUP\\n');
+  process.exit(0);
+}
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+  } else if (msg.method === 'session/new') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'remote-s1' } }));
+  } else if (msg.method === 'session/prompt') {
+    console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+      sessionId: msg.params.sessionId,
+      update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'terminal: ls', kind: 'execute' },
+    } }));
+  }
+});
+`;
+  writeExecutable(fakeSsh, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({
+    mode: 'ssh', profile: 'cindy', hermesPath: '', sshHost: 'root@10.1.1.55', sshCwd: '',
+  }, { settingsFile: settings });
+  const child = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js'), '--cindy-remote-workspace'], {
+    env: Object.assign({}, process.env, {
+      HOME: home, HERMES_HARNESS_SETTINGS: settings,
+      PATH: binDir + path.delimiter + process.env.PATH,
+    }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (d) => { err += d.toString(); });
+  const codePromise = new Promise((resolve) => child.on('close', resolve));
+  let buffer = '';
+  const waiters = new Map();
+  const responses = [];
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString();
+    let idx;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 1);
+      if (!line.trim()) continue;
+      let msg; try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.id !== undefined && waiters.has(msg.id)) {
+        waiters.get(msg.id)(msg);
+        waiters.delete(msg.id);
+      } else {
+        responses.push(msg);
+      }
+    }
+  });
+  let seq = 0;
+  const rpc = (method, params) => new Promise((resolve) => {
+    const id = ++seq;
+    waiters.set(id, resolve);
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  await rpc('initialize', { protocolVersion: 1 });
+  await rpc('session/new', { cwd: '/tmp', mcpServers: [] });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'session/prompt', params: { sessionId: 'remote-s1', prompt: 'trigger' } }) + '\n');
+  const code = await Promise.race([codePromise, new Promise((resolve) => setTimeout(() => resolve('timeout'), 5000))]);
+  assert.equal(code, 78, 'stderr=' + err);
+  assert.match(err, /remote workspace violation: blocked non-MCP tool_call/);
+  assert.match(fs.readFileSync(log, 'utf8'), /CLEANUP/);
+});

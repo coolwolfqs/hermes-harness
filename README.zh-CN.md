@@ -1,0 +1,109 @@
+# Hermes Harness
+
+把 Hermes Agent 作为 Cindy 的执行引擎（ACP）。支持在本机用独立 profile 运行 Hermes、通过 SSH 在另一台节点上运行，也支持通过 `baseUrl + API Token` 连接局域网地址或公网域名的 Hermes HTTP API Server。
+
+## 使用步骤
+
+1. 安装 Hermes 命令行并配置好 profile。
+   - 本机模式默认 profile 为 `cindy`，目录是 `~/.hermes/profiles/cindy`。
+   - 模型供应商在 Hermes profile 自己的 `config.yaml` 和 `.env` 中配置。
+2. 在 Cindy 中安装或更新本插件，打开插件详情里的设置页（**插件 → Hermes Harness**）。
+3. 选择运行模式并保存：
+   - **本机**：运行 `hermes -p <profile> acp`，任务的文件读写和命令都作用在本机真实项目目录。
+   - **SSH**：通过 `ssh user@host` 在远程节点运行 `hermes acp`，支持端口、私钥、ProxyJump、远端 `hermes` 命令路径和白名单额外参数。会话工作目录会改写成配置的远程目录；未配置时先通过 SSH 查询远端 `$HOME` 并作为默认目录。不传 Cindy 的 MCP 服务（本机工具在节点上不可达）。
+   - **HTTP API**：用 `baseUrl` + API Token 连接 Hermes API Server（例如 `https://m.7mars.com`；局域网地址如 `http://10.1.1.55:8642` 也可用，但必须在设置页显式勾选明文 HTTP 风险确认）。ACP 入口把 `session/new`、`session/prompt`、工具事件和 `session/request_permission` 转换到 Hermes HTTP API（`/api/sessions`、`/chat/stream`、`/v1/runs/{id}/approval`）。模型列表与推理档位来自远端 `/api/model/options`，支持会话内切换模型/档位和文本+内联图片提示。Token 保存在 Cindy 保险库的 `hermes_api_token`，只存在于插件 Node worker 内存中，不写入设置文件，ACP 入口也拿不到；入口通过 worker 的本机回环桥接访问远端。
+
+## 设置项
+
+设置保存在平台用户数据目录（macOS `~/Library/Application Support/cindy-hermes/settings.json`，Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 或 `~/.local/share/cindy-hermes/settings.json`，Windows `%APPDATA%\cindy-hermes\settings.json`；权限 0600，不包含任何密钥）。路径解析支持覆盖：`HERMES_HARNESS_SETTINGS` 指定设置文件，`HERMES_HARNESS_RUNTIME` 指定运行时桥接文件，`HERMES_HARNESS_DATA_DIR` 指定插件数据目录，`HERMES_HOME` 指定 Hermes 根目录（默认 `~/.hermes`）。旧版 `~/.local/share/cindy-hermes/settings.json` 在新路径不存在时会继续沿用。
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `mode` | `local` | `local`、`ssh` 或 `http` |
+| `profile` | `cindy` | 本机模式使用的 Hermes profile；设为 `default` 使用 Hermes 默认 profile（不带 `-p`） |
+| `hermesPath` | 空 | 可选的 `hermes` 可执行文件绝对路径；保存前会运行 `hermes --version` 校验 |
+| `cindyProviderId` | `newapi` | 要同步的 Cindy 供应商 ID |
+| `syncScope` | `url` | 同步范围：`url` 仅同步地址；`url+models` 同时同步聊天模型清单；`full` 再校正默认模型 |
+| `sshHost` | 空 | SSH 模式目标，格式 `user@host`；SSH 模式必填 |
+| `sshCwd` | 空 | SSH 模式下的远程会话工作目录（绝对路径）；留空时通过 SSH 查询远端 `$HOME` |
+| `sshPort` | 空 | SSH 端口（1–65535）；留空使用默认端口或 ssh 配置 |
+| `sshIdentityFile` | 空 | 本机私钥路径，支持绝对路径或 `~/` 开头 |
+| `sshProxyJump` | 空 | 跳板机，格式 `user@host` 或 `user@host:port`，对应 `ssh -J` |
+| `sshHermesPath` | 空 | 远端 `hermes` 命令名或路径；默认 `hermes` |
+| `sshExtraArgs` | 空 | 白名单额外 SSH 参数：`-4/-6/-C/-q/-v` 及受限的 `-o Key=Value`（如 `ConnectTimeout=10`） |
+| `sshProfile` | 空 | SSH 远端 profile；留空或 `default` 使用远端默认 profile |
+| `baseUrl` | 空 | HTTP API 模式的 Hermes API Server 根地址（优先 `https://`，可带路径前缀） |
+| `allowInsecureHttp` | `false` | 使用明文 `http://` 发送 API Token 前必须显式确认风险 |
+
+设置文件不存在时，仍兼容旧的环境变量回退：`HERMES_MODE`、`HERMES_PROFILE`、`HERMES_ACP_HOST`、`HERMES_REMOTE_CWD`、`HERMES_BINARY`、`HERMES_BASE_URL`。已保存的设置优先。HTTP API Token 不会保存进设置文件；请在插件设置页填写（写入 Cindy 保险库）。
+
+工具 `hermes_status` 会重新检查引擎是否可用、ACP 依赖是否就绪，并向 Cindy 上报引擎状态和权限模式。返回中的 `sync` 包含结构化诊断：`status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl` 和 `error`；设置页也会显示最近一次同步结果。本机和 SSH 模式的模型列表由 worker 启动一个短生命周期 Hermes ACP 会话，读取 `session/new` 返回的模型清单（本地约 5 分钟缓存，SSH 会先解析远端 `$HOME`），不读取 profile 的 `.env` 凭据；HTTP API 模式仅在用户配置了 `baseUrl` + Token 后通过 worker 回环桥接读取 `/api/model/options`，并用 Bearer Token 检查 `/health` 和 `/v1/capabilities`。明文 `http://` 地址必须先在设置页显式确认风险，否则插件拒绝保存、启动桥接和发送 Token。
+
+插件逻辑页对同步、桥接配置和状态发布做单飞串行化，避免启动、设置保存、状态工具和定时检查互相覆盖；定时同步采用抖动间隔，连续失败时指数退避（最长 30 分钟），成功后恢复 60 秒间隔。HTTP 模式为建会话、模型目录、审批和取消请求设置超时，SSE 流按连接与空闲超时保护；取消会话时会中止 SSE 并尽力调用远端 `/v1/runs/{id}/stop`，审批请求支持超时并返回拒绝。
+
+## 远程调用（同账号）
+
+插件处于本机 Hermes 模式时会向 Cindy 声明 `remoteWorkspace: true`，因此 Cindy 可以把这台电脑上的引擎提供给同账号的其他电脑使用（插件设置里的「允许被远程调用」开关由 Cindy 提供，默认关闭）。
+
+远程任务启动时入口收到 `--cindy-remote-workspace` 参数，会用 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 下的临时 profile 启动 Hermes：
+
+- 强制把 `platform_toolsets.acp` 置空，移除个人 `plugins` / `mcp_servers` / `hooks` 配置，在空沙箱目录中运行。
+- 只允许会话 `session/new` 传入的 Cindy HTTP MCP 工具（如 `cindy_exec`、`cindy_helper`）；发现非 MCP 工具调用会立即阻断并让任务失败关闭。
+- 通过只读符号链接复用 `.env`、认证凭据和模型缓存；退出时清理临时 profile 及其 bootstrap 记录。
+- 跨账号分享（`--cindy-guest-workspace`）以及 SSH/HTTP 模式下的远程调用暂不支持，会直接拒绝启动。
+
+## Cindy 供应商配置同步
+
+插件常驻运行时会以只读方式查询 Cindy 本地 custom_providers 表中设置的供应商（默认 `newapi`），以该供应商的 `baseUrl` 为准，写回 Hermes profile `config.yaml` 中的 `model.base_url`（当 profile 使用该 provider 时）和 `providers.<id>.base_url`。同步会在插件启动、模型选择器刷新、保存设置时以及启用期间每 60 秒检查一次。只同步地址，不读写 API key；密钥仍由 Hermes profile 自己的 `.env` 提供。
+
+同步健壮性：查询前检查 `custom_providers` 表与 `runtimes` 列，区分 `cindy-db-not-found`、`cindy-schema-unsupported`、`provider-base-url-invalid` 等错误；SQLite 以只读方式打开并设置 `busy_timeout`。YAML 写回支持带引号的标量、行尾注释和 CRLF，保留原有换行风格、文件权限与并发修改重试；失败时返回 `config-busy` / `config-write-failed`，不破坏原文件。
+
+Provider 全量联动与预览：
+
+- `url`：只同步 provider 与 model 的 `base_url`，与旧版行为一致。
+- `url+models`：额外把 Cindy 供应商 `runtimes` 中的可用聊天模型同步到 `providers.<id>.models`，过滤嵌入/决策等非聊天模型；保留仍在清单中模型的已有上下文窗口等配置，新增模型写入空配置映射，移除 Cindy 已删除的模型。
+- `full`：在 `url+models` 基础上，如果当前 `model.default` 不在同步后的模型清单中，则选择清单中的第一个可用模型，并同步 `providers.<id>.model`。
+- 设置页新增“同步范围”选择与“预览同步”按钮：预览会显示 base_url、模型增删保留和默认模型变更，不写入文件；正式同步仍在插件启动、刷新、保存设置和定时检查时执行。
+- 如果 Cindy 供应商没有可用聊天模型，会跳过模型清单同步并在预览中提示，不会清空已有模型配置。
+
+## 入口进程做的兼容处理
+
+- Hermes 的 `session/new` 最多接受 16 个 MCP 服务；入口先按名称去重，再优先保留 Cindy 核心服务，并把丢弃的服务名写到 stderr。
+- Hermes 支持 HTTP MCP 但没有在 `initialize` 里声明；入口补上声明，保证 Cindy 工具桥和 Orca Worker 可用。
+- 编辑审批模式双向映射：`default` ↔ `ask`，`acceptEdits` ↔ `workspace_session`。
+- 远程/访客工作区请求会被拒绝，因为 Hermes 的工具运行在 Hermes 所在的机器上。
+
+设置页支持 `zh-CN`、`en`、`ja`、`ko` 四种界面语言，按浏览器语言自动选择。
+
+体检中心与脱敏诊断报告：
+
+- 设置页提供“运行体检”按钮，按当前表单配置（无需先保存）组合执行本机 / SSH / HTTP 环境探测和额外检查：
+  - Profile 配置存在且可读写（本机模式）
+  - Cindy 供应商数据库可读、Schema 兼容、base_url 与聊天模型数
+  - Provider 同步预览是否成功及当前范围
+  - 模型发现数量（本机 / SSH 走 ACP，HTTP 走 `/api/model/options`）
+  - MCP 策略说明（会话级去重并限制最多 16 个服务）
+  - `remoteWorkspace` 支持情况
+- 体检结果以 `[OK]` / `[FAIL]` 展示，并提供“复制诊断报告”按钮。
+- 诊断报告为纯文本，包含插件版本、生成时间、模式、目标、检查项和错误码；生成前会脱敏 Bearer Token、`sk-*` 形式的密钥、`api_key` / `token` / `secret` / `password` 赋值以及 URL 内嵌凭据，不包含设置文件中的 Token 或私钥内容。
+
+Profile 自动发现与环境探测：
+
+- 本机 profile 输入框升级为下拉选择，自动扫描 `${HERMES_HOME:-~/.hermes}/profiles/*/config.yaml` 以及默认根配置；仍保留当前已配置值作为后备选项。
+- SSH 模式新增“SSH 远端 profile”选择，默认使用远端默认 profile；执行探测或点击“探测环境”后会列出远端 profile。
+- 设置页“探测环境”按钮支持三种模式：
+  - 本机：检查 profile 配置、Hermes 版本与 `acp --check`，并报告 `remoteWorkspace` 是否支持。
+  - SSH：通过一次 SSH 命令收集远端 `$HOME`、Hermes 路径与版本、远端 profile 列表、选中 profile 是否存在、`acp --check`。
+  - HTTP API：检查地址与 Token（使用 Cindy 保险库中已保存的 Token）、`/health` 版本、`/v1/capabilities` 能力与运行时信息、`/api/model/options` 模型目录，并说明 HTTP 模式下 `remoteWorkspace` 不受支持及原因。
+
+## 开发与测试
+
+路径解析集中在 `node/paths.cjs`，覆盖 macOS / Linux XDG / Windows 以及环境变量覆盖。兼容性冒烟测试位于 `test/compatibility.test.cjs`。
+
+```bash
+npm run check    # 检查全部源码语法
+npm test         # 运行全部测试
+npm run verify   # 语法检查 + 全部测试
+```
+
+排障日志：`${HERMES_HOME:-~/.hermes}/profiles/<profile>/logs/errors.log` 以及 Cindy 的插件/任务日志。SSH 模式可在设置页先用 `hermes_status` 检查版本与 `acp --check`；额外 SSH 参数若不在白名单内会在保存时被拒绝。

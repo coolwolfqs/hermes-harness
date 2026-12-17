@@ -1,0 +1,11 @@
+{
+  "name": "cindy-hermes-harness",
+  "version": "1.8.0",
+  "private": true,
+  "description": "Hermes Agent harness plugin for Cindy",
+  "scripts": {
+    "test": "node scripts/verify.cjs --tests-only",
+    "check": "node scripts/verify.cjs --check-only",
+    "verify": "node scripts/verify.cjs"
+  }
+}

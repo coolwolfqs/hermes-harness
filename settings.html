@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body {
+    margin: 0;
+    padding: 16px;
+    font: 13px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text-primary, #1a1a1a);
+  }
+  [hidden] { display: none !important; }
+  .title { font-size: 14px; font-weight: 600; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 22px; padding: 0 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 500;
+    background: var(--surface-chip, #efefec);
+    color: var(--text-secondary, #5c5c58);
+  }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .badge[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .badge[data-tone="error"] { color: var(--error-fg, #b42318); }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .note { margin: 10px 0 0; color: var(--text-secondary, #5c5c58); }
+  .note[data-tone="error"] { color: var(--error-fg, #b42318); }
+  .note[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .field { margin: 14px 0 0; }
+  .field label { display: block; margin: 0 0 5px; font-weight: 500; }
+  .field input, .field select {
+    width: 100%; max-width: 520px; height: 32px; padding: 0 10px; box-sizing: border-box;
+    border: 1px solid var(--border-default, #e4e4e0); border-radius: 8px;
+    background: transparent; color: var(--text-primary, #1a1a1a);
+    font: inherit;
+  }
+  .field select { padding: 0 8px; }
+  .check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; color: var(--text-secondary, #5c5c58); }
+  .check input { width: auto; height: auto; margin: 3px 0 0; flex: none; }
+  .field input::placeholder { color: var(--text-tertiary, #8a8a86); }
+  .field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--focus-ring, #4c8bf5); outline-offset: 1px; }
+  .help { margin: 5px 0 0; color: var(--text-tertiary, #8a8a86); font-size: 12px; }
+  .help[data-tone="error"] { color: var(--error-fg, #b42318); }
+  .help[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .preview { white-space: pre-wrap; margin: 8px 0 0; padding: 0; border: 0; background: transparent; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .section { margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid var(--border-default, #e4e4e0); }
+  .section-title { font-weight: 600; }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0 0; }
+  button {
+    height: 32px; padding: 0 20px; border-radius: 999px;
+    border: 1px solid var(--border-default, #e4e4e0);
+    background: transparent; color: var(--text-primary, #1a1a1a);
+    font: inherit; font-weight: 500; cursor: pointer;
+    transition: background-color var(--motion-fast, 120ms) var(--motion-ease-out, ease-out);
+  }
+  button:hover:not(:disabled) { background: var(--surface-chip, #efefec); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--focus-ring, #4c8bf5); outline-offset: 2px; }
+  .foot { margin: 16px 0 0; color: var(--text-tertiary, #8a8a86); font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="title" id="title">Hermes Harness</div>
+    <span class="badge" id="status-badge" data-tone="neutral">—</span>
+  </div>
+  <p class="note" id="intro"></p>
+  <p class="note" id="message" hidden></p>
+  <p class="help" id="sync-status"></p>
+
+  <div class="field">
+    <label for="mode" id="mode-label"></label>
+    <select id="mode">
+      <option value="local"></option>
+      <option value="ssh"></option>
+      <option value="http"></option>
+    </select>
+  </div>
+
+  <div id="local-section">
+    <div class="field">
+      <label for="profile" id="profile-label"></label>
+      <select id="profile" class="mono"></select>
+      <p class="help" id="profile-help"></p>
+    </div>
+    <div class="field">
+      <label for="hermes-path" id="path-label"></label>
+      <input id="hermes-path" class="mono" autocomplete="off" spellcheck="false">
+      <p class="help" id="path-help"></p>
+    </div>
+    <div class="field">
+      <label for="cindy-provider" id="provider-label"></label>
+      <input id="cindy-provider" class="mono" autocomplete="off" spellcheck="false">
+      <p class="help" id="provider-help"></p>
+    </div>
+    <div class="field">
+      <label for="sync-scope" id="sync-scope-label"></label>
+      <select id="sync-scope">
+        <option value="url"></option>
+        <option value="url+models"></option>
+        <option value="full"></option>
+      </select>
+      <p class="help" id="sync-scope-help"></p>
+    </div>
+    <div class="actions">
+      <button id="sync-preview-btn" type="button"></button>
+    </div>
+    <pre class="help mono preview" id="sync-preview" hidden></pre>
+  </div>
+
+  <div id="ssh-section" hidden>
+    <div class="field">
+      <label for="ssh-host" id="host-label"></label>
+      <input id="ssh-host" class="mono" autocomplete="off" spellcheck="false" placeholder="user@host">
+      <p class="help" id="host-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-cwd" id="cwd-label"></label>
+      <input id="ssh-cwd" class="mono" autocomplete="off" spellcheck="false" placeholder="/remote/working/directory">
+      <p class="help" id="cwd-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-port" id="ssh-port-label"></label>
+      <input id="ssh-port" class="mono" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="22">
+      <p class="help" id="ssh-port-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-identity" id="ssh-identity-label"></label>
+      <input id="ssh-identity" class="mono" autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_ed25519">
+      <p class="help" id="ssh-identity-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-proxy-jump" id="ssh-proxy-jump-label"></label>
+      <input id="ssh-proxy-jump" class="mono" autocomplete="off" spellcheck="false" placeholder="user@bastion">
+      <p class="help" id="ssh-proxy-jump-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-hermes-path" id="ssh-hermes-path-label"></label>
+      <input id="ssh-hermes-path" class="mono" autocomplete="off" spellcheck="false" placeholder="hermes">
+      <p class="help" id="ssh-hermes-path-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-extra-args" id="ssh-extra-args-label"></label>
+      <input id="ssh-extra-args" class="mono" autocomplete="off" spellcheck="false" placeholder="-o ConnectTimeout=10 -4">
+      <p class="help" id="ssh-extra-args-help"></p>
+    </div>
+    <div class="field">
+      <label for="ssh-profile" id="ssh-profile-label"></label>
+      <select id="ssh-profile" class="mono"></select>
+      <p class="help" id="ssh-profile-help"></p>
+    </div>
+  </div>
+
+  <div id="http-section" hidden>
+    <div class="field">
+      <label for="base-url" id="base-url-label"></label>
+      <input id="base-url" class="mono" autocomplete="off" spellcheck="false">
+      <p class="help" id="base-url-help"></p>
+    </div>
+    <div class="field">
+      <label for="api-token" id="token-label"></label>
+      <input id="api-token" type="password" class="mono" autocomplete="off" spellcheck="false">
+      <p class="help" id="token-help"></p>
+      <p class="help" id="token-status"></p>
+    </div>
+    <div id="insecure-warning" hidden>
+      <p class="note" id="insecure-text" data-tone="error"></p>
+      <label class="check" for="allow-insecure">
+        <input type="checkbox" id="allow-insecure">
+        <span id="insecure-label"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="save"></button>
+    <button id="refresh"></button>
+    <button id="probe-btn" type="button"></button>
+    <button id="diagnostics-btn" type="button"></button>
+    <button id="copy-report-btn" type="button" hidden></button>
+  </div>
+  <pre class="help mono preview" id="probe-result" hidden></pre>
+  <pre class="help mono preview" id="diagnostics-result" hidden></pre>
+
+  <div class="section">
+    <div class="section-title" id="models-title"></div>
+    <p class="help" id="models-help"></p>
+    <div class="actions">
+      <button id="open-models" hidden></button>
+    </div>
+  </div>
+  <p class="foot" id="foot"></p>
+  <script src="/settings.js"></script>
+</body>
+</html>
