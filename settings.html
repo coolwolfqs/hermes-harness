@@ -42,6 +42,7 @@
   .help { margin: 5px 0 0; color: var(--text-tertiary, #8a8a86); font-size: 12px; }
   .help[data-tone="error"] { color: var(--error-fg, #b42318); }
   .help[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .help[data-tone="warning"] { color: var(--status-warning, #a15c00); }
   .preview { white-space: pre-wrap; margin: 8px 0 0; padding: 0; border: 0; background: transparent; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
   .section { margin: 18px 0 0; padding: 16px 0 0; border-top: 1px solid var(--border-default, #e4e4e0); }
@@ -93,6 +94,7 @@
       <label for="cindy-provider" id="provider-label"></label>
       <select id="cindy-provider" class="mono"></select>
       <p class="help" id="provider-help"></p>
+      <p class="help" id="provider-hint" hidden></p>
     </div>
     <div class="field">
       <label for="sync-scope" id="sync-scope-label"></label>

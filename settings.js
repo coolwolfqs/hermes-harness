@@ -15,6 +15,8 @@
   var sshProfileCache = [];
   var localProviderCache = [];
   var localProviderAuto = { autoProviderId: '', autoSource: '', hermesProvider: '' };
+  var localProviderLoaded = false;
+  var localProviderLoadError = '';
   var lastDiagnosticReport = '';
 
   var STR = {
@@ -44,6 +46,8 @@
       providerLabel: 'Cindy 供应商 ID（同步 base_url）',
       providerHelp: '从 Cindy 本地供应商列表选择要同步的供应商；插件启动、刷新和定时检查时，会把这个供应商的 baseUrl 同步到 Hermes profile 的 base_url；API key 仍使用 Hermes profile 自己的 .env。',
       providerAuto: '自动匹配 Hermes 当前供应商',
+      providerMissing: '当前配置的供应商 “{id}” 不在 Cindy 供应商列表中，请重新选择或确认配置仍有效。',
+      providerListUnavailable: '无法读取 Cindy 供应商列表，当前配置值已保留。',
       syncScopeLabel: '同步范围',
       syncScopeUrl: '仅同步 base_url',
       syncScopeUrlModels: 'base_url + 模型清单',
@@ -175,6 +179,8 @@
       providerLabel: 'Cindy provider ID (base_url sync)',
       providerHelp: 'Choose a provider from the local Cindy provider list. On startup, refresh and a periodic check, the plugin syncs this provider’s baseUrl into the Hermes profile base_url; API keys still come from the Hermes profile .env.',
       providerAuto: 'Auto-match Hermes profile provider',
+      providerMissing: 'The configured provider “{id}” is not in Cindy’s provider list. Choose another provider or verify the configuration.',
+      providerListUnavailable: 'Could not read Cindy’s provider list; the current configured value was kept.',
       syncScopeLabel: 'Sync scope',
       syncScopeUrl: 'Only base_url',
       syncScopeUrlModels: 'base_url + model list',
@@ -306,6 +312,8 @@
       providerLabel: 'Cindy プロバイダー ID（base_url 同期）',
       providerHelp: 'Cindy ローカルプロバイダー一覧から同期するプロバイダーを選択します。起動時、更新時、定期チェック時に、このプロバイダーの baseUrl を Hermes プロファイルの base_url に同期します。API キーは Hermes プロファイル自身の .env を使用します。',
       providerAuto: 'Hermes プロファイルのプロバイダーに自動一致',
+      providerMissing: '設定されたプロバイダー “{id}” は Cindy のプロバイダー一覧にありません。別のプロバイダーを選ぶか設定を確認してください。',
+      providerListUnavailable: 'Cindy のプロバイダー一覧を読み込めませんでした。現在の設定値を保持しています。',
       syncScopeLabel: '同期スコープ',
       syncScopeUrl: 'base_url のみ同期',
       syncScopeUrlModels: 'base_url + モデル一覧',
@@ -437,6 +445,8 @@
       providerLabel: 'Cindy 공급자 ID(base_url 동기화)',
       providerHelp: 'Cindy 로컬 공급자 목록에서 동기화할 공급자를 선택합니다. 시작, 새로고침, 주기적 확인 시 이 공급자의 baseUrl을 Hermes 프로필 base_url로 동기화합니다. API 키는 Hermes 프로필 자체의 .env를 사용합니다.',
       providerAuto: 'Hermes 프로필 공급자 자동 일치',
+      providerMissing: '설정된 공급자 “{id}”이(가) Cindy 공급자 목록에 없습니다. 다른 공급자를 선택하거나 설정을 확인하세요.',
+      providerListUnavailable: 'Cindy 공급자 목록을 읽지 못했습니다. 현재 설정값을 유지했습니다.',
       syncScopeLabel: '동기화 범위',
       syncScopeUrl: 'base_url만 동기화',
       syncScopeUrlModels: 'base_url + 모델 목록',
@@ -724,6 +734,14 @@
     setSelectOptions($('ssh-profile'), entries, current);
   }
 
+  function showProviderHint(text, tone) {
+    var el = $('provider-hint');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+    if (tone) el.setAttribute('data-tone', tone); else el.removeAttribute('data-tone');
+  }
+
   function fillProviderSelect(selected) {
     var current = selected !== undefined ? selected : ($('cindy-provider').value || '');
     current = (current === undefined || current === null) ? '' : String(current);
@@ -745,11 +763,19 @@
     }
     if (current && !found) entries.push({ id: current, label: current });
     setSelectOptions($('cindy-provider'), entries, current);
+    if (localProviderLoaded && localProviderLoadError) {
+      showProviderHint(t.providerListUnavailable, 'error');
+    } else if (localProviderLoaded && current && !found) {
+      showProviderHint(t.providerMissing.replace('{id}', current), 'warning');
+    } else {
+      showProviderHint('', '');
+    }
   }
 
   async function loadProviders(selected) {
     var current = selected !== undefined ? selected : ($('cindy-provider').value || '');
     current = (current === undefined || current === null) ? '' : String(current);
+    localProviderLoadError = '';
     try {
       var res = await request('provider-list', {}, 8000);
       if (res.ok && res.result && res.result.ok && Array.isArray(res.result.providers)) {
@@ -759,8 +785,11 @@
           autoSource: res.result.autoSource || '',
           hermesProvider: res.result.hermesProvider || '',
         };
+      } else {
+        localProviderLoadError = (res.result && res.result.error) || res.error || 'worker-failed';
       }
-    } catch (e) { /* keep fallback option */ }
+    } catch (e) { localProviderLoadError = 'timeout'; }
+    localProviderLoaded = true;
     fillProviderSelect(current);
   }
 
