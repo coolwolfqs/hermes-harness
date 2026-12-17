@@ -10,8 +10,9 @@
 
 const fs = require('node:fs');
 const readline = require('node:readline');
-const { runtimeFilePath } = require('./config.cjs');
+const { runtimeFilePath, readConfig } = require('./config.cjs');
 const { catalogFromPayload, decodeModelId } = require('./model-catalog.cjs');
+const modelCache = require('./model-cache.cjs');
 
 function short(text, max) {
   const s = String(text == null ? '' : text).trim();
@@ -137,7 +138,12 @@ function modeConfigOptions(sessionState, catalog) {
       currentValue: current,
       options: models.map((m) => ({ name: m.name || m.id, value: m.id })),
     });
-    const levels = ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    const allLevels = ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    const activeModel = models.find((m) => m.id === current);
+    const supported = activeModel && Array.isArray(activeModel.efforts) ? activeModel.efforts : [];
+    const levels = supported.length
+      ? ['default'].concat(supported.filter((v) => v !== 'default'))
+      : allLevels;
     const effort = sessionState.reasoningEffort || 'default';
     options.push({
       id: 'reasoning_effort',
@@ -157,18 +163,44 @@ function start() {
   const sessions = new Map(); // sessionId -> { active, modelId, reasoningEffort }
   let catalogCache = { at: 0, catalog: { models: [], currentId: '', currentModel: '', currentProvider: '' } };
 
+  function fallbackCatalog() {
+    try {
+      const cfg = readConfig();
+      const entry = modelCache.getEntry(cfg);
+      if (entry && Array.isArray(entry.models) && entry.models.length) {
+        return {
+          models: entry.models,
+          currentId: entry.models[0].id,
+          currentModel: entry.models[0].name || entry.models[0].id,
+          currentProvider: '',
+        };
+      }
+    } catch { /* disk cache is optional */ }
+    return null;
+  }
+
   async function loadCatalog(force) {
     if (!force && Date.now() - catalogCache.at < 60 * 1000) return catalogCache.catalog;
     try {
       const res = await bridgeFetch('/api/model/options', {
         headers: { accept: 'application/json' },
       }, { timeoutMs: 20000 });
-      if (!res.ok) return catalogCache.catalog;
-      const data = await res.json();
-      catalogCache = { at: Date.now(), catalog: catalogFromPayload(data) };
-      return catalogCache.catalog;
+      if (res.ok) {
+        const data = await res.json();
+        const catalog = catalogFromPayload(data);
+        if (catalog.models.length) {
+          catalogCache = { at: Date.now(), catalog };
+          try { modelCache.recordSuccess(readConfig(), catalog.models); } catch { /* optional */ }
+          return catalog;
+        }
+      }
+      return (catalogCache.catalog && catalogCache.catalog.models && catalogCache.catalog.models.length)
+        ? catalogCache.catalog
+        : (fallbackCatalog() || catalogCache.catalog);
     } catch {
-      return catalogCache.catalog;
+      return (catalogCache.catalog && catalogCache.catalog.models && catalogCache.catalog.models.length)
+        ? catalogCache.catalog
+        : (fallbackCatalog() || catalogCache.catalog);
     }
   }
   let seq = 0;
@@ -349,6 +381,11 @@ function start() {
       update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
     };
 
+    const emitThought = (text) => {
+      if (!text) return;
+      update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } });
+    };
+
     const handleEvent = async (eventName, dataText) => {
       let payload = {};
       try { payload = dataText ? JSON.parse(dataText) : {}; } catch { return; }
@@ -413,6 +450,40 @@ function start() {
         }
         case 'approval.request': {
           await resolveApproval(sessionId, payload, active);
+          break;
+        }
+        case 'assistant.thought':
+        case 'assistant.thought_delta':
+        case 'assistant.reasoning':
+        case 'reasoning.delta':
+        case 'thinking.delta': {
+          const thought = typeof payload.delta === 'string' ? payload.delta
+            : (typeof payload.text === 'string' ? payload.text
+              : (typeof payload.content === 'string' ? payload.content
+                : (typeof payload.reasoning === 'string' ? payload.reasoning : '')));
+          if (thought) emitThought(thought);
+          break;
+        }
+        case 'tool.progress':
+        case 'tool.updated':
+        case 'tool.output': {
+          const toolName = String(payload.tool_name || payload.tool || 'tool');
+          const list = toolCalls.get(toolName) || [];
+          const toolCallId = list.length ? list[list.length - 1] : '';
+          if (!toolCallId) break;
+          const progress = typeof payload.delta === 'string' ? payload.delta
+            : (typeof payload.progress === 'string' ? payload.progress
+              : (typeof payload.output === 'string' ? payload.output
+                : (typeof payload.text === 'string' ? payload.text : '')));
+          const updateParams = {
+            sessionUpdate: 'tool_call_update',
+            toolCallId,
+            status: payload && payload.status === 'failed' ? 'failed' : 'in_progress',
+          };
+          if (progress) {
+            updateParams.content = [{ type: 'content', content: { type: 'text', text: String(progress) } }];
+          }
+          update(sessionId, updateParams);
           break;
         }
         case 'assistant.completed': {

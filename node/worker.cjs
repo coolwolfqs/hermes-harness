@@ -35,6 +35,35 @@ function short(text, max) {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }
 
+function delay(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+}
+
+/** Retry transient HTTP failures (network, 429, 5xx) without retrying auth errors. */
+async function fetchWithTransientRetry(url, buildInit, attempts) {
+  const total = typeof attempts === 'number' && attempts > 0 ? Math.floor(attempts) : 3;
+  let lastError = null;
+  for (let i = 0; i < total; i++) {
+    try {
+      const init = typeof buildInit === 'function' ? buildInit() : buildInit;
+      const res = await fetch(url, init);
+      if ((res.status === 429 || res.status >= 500) && i < total - 1) {
+        try { await res.body?.cancel?.(); } catch { /* ignore */ }
+        await delay(150 * Math.pow(2, i));
+        continue;
+      }
+      return res;
+    } catch (e) {
+      lastError = e;
+      if (i < total - 1) { await delay(150 * Math.pow(2, i)); continue; }
+    }
+  }
+  throw lastError || new Error('fetch-failed');
+}
+
 // ---------------------------------------------------------------------------
 // Local loopback bridge for HTTP API mode.
 // The remote token is only kept in this worker's memory and attached to upstream
@@ -215,12 +244,12 @@ async function httpStatus(cfg, token) {
     return { ok: false, mode: 'http', target: cfg.baseUrl, output: '', error: 'HTTP API token is not configured in plugin settings' };
   }
   try {
-    const healthRes = await fetch(cfg.baseUrl + '/health', { signal: AbortSignal.timeout(10000) });
+    const healthRes = await fetchWithTransientRetry(cfg.baseUrl + '/health', () => ({ signal: AbortSignal.timeout(10000) }));
     const health = healthRes.ok ? await healthRes.json().catch(() => ({})) : {};
-    const capRes = await fetch(cfg.baseUrl + '/v1/capabilities', {
+    const capRes = await fetchWithTransientRetry(cfg.baseUrl + '/v1/capabilities', () => ({
       headers: { Authorization: 'Bearer ' + token },
       signal: AbortSignal.timeout(10000),
-    });
+    }));
     if (!capRes.ok) {
       const reason = (capRes.status === 401 || capRes.status === 403)
         ? 'HTTP API authentication failed (HTTP ' + capRes.status + ')'
@@ -285,10 +314,10 @@ async function fetchHttpModels(cfg, token) {
   if (!cfg.baseUrl) throw new Error('invalid-baseUrl');
   if (insecureHttpBlocked(cfg)) throw new Error('insecure-http-unconfirmed');
   if (!token) throw new Error('missing-token');
-  const res = await fetch(cfg.baseUrl + '/api/model/options', {
+  const res = await fetchWithTransientRetry(cfg.baseUrl + '/api/model/options', () => ({
     headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
     signal: AbortSignal.timeout(20000),
-  });
+  }));
   if (!res.ok) throw new Error('model options endpoint HTTP ' + res.status);
   const catalog = catalogFromPayload(await res.json());
   return catalog.models;
@@ -1224,7 +1253,7 @@ async function probeHttp(cfg, request) {
   let healthOk = false;
   let healthError = '';
   try {
-    const res = await fetch(baseUrl + '/health', { signal: AbortSignal.timeout(10000) });
+    const res = await fetchWithTransientRetry(baseUrl + '/health', () => ({ signal: AbortSignal.timeout(10000) }));
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (typeof data.version === 'string') version = data.version;
@@ -1241,10 +1270,10 @@ async function probeHttp(cfg, request) {
   let capsOk = false;
   let capsError = '';
   try {
-    const res = await fetch(baseUrl + '/v1/capabilities', {
+    const res = await fetchWithTransientRetry(baseUrl + '/v1/capabilities', () => ({
       headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
       signal: AbortSignal.timeout(10000),
-    });
+    }));
     if (res.ok) {
       caps = await res.json().catch(() => ({}));
       capsOk = !!caps && typeof caps === 'object';
@@ -1262,10 +1291,10 @@ async function probeHttp(cfg, request) {
   let modelsOk = false;
   let modelsError = '';
   try {
-    const res = await fetch(baseUrl + '/api/model/options', {
+    const res = await fetchWithTransientRetry(baseUrl + '/api/model/options', () => ({
       headers: { Authorization: 'Bearer ' + token, accept: 'application/json' },
       signal: AbortSignal.timeout(15000),
-    });
+    }));
     if (res.ok) {
       const catalog = catalogFromPayload(await res.json());
       modelCount = catalog.models.length;

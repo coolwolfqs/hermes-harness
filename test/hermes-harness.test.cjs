@@ -537,6 +537,8 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
   const settings = path.join(dir, 'settings.json');
   const runtime = path.join(dir, 'runtime.json');
   const remoteLog = [];
+  let modelOptionsFailuresLeft = 2;
+  let forceModelOptionsError = false;
   let pendingStreamRes = null;
   let approvalResolve = null;
 
@@ -558,6 +560,12 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
       }
       if (req.url === '/api/model/options') {
         if (req.headers.authorization !== 'Bearer remote-secret') { res.writeHead(401); res.end('{}'); return; }
+        if (forceModelOptionsError || modelOptionsFailuresLeft > 0) {
+          if (modelOptionsFailuresLeft > 0 && !forceModelOptionsError) modelOptionsFailuresLeft -= 1;
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'temporary unavailable' } }));
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({
           model: 'deepseek-v4.1-flash',
@@ -578,8 +586,10 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
       if (req.url === '/api/sessions/remote-s1/chat/stream' && req.method === 'POST') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
         res.write('event: run.started\ndata: {"event":"run.started","run_id":"run1","session_id":"remote-s1"}\n\n');
+        res.write('event: assistant.thought_delta\ndata: {"delta":"Plan: "}\n\n');
         res.write('event: assistant.delta\ndata: {"delta":"Hello"}\n\n');
         res.write('event: tool.started\ndata: {"tool_name":"terminal","preview":"ls -la","args":{"command":"ls -la"}}\n\n');
+        res.write('event: tool.progress\ndata: {"tool_name":"terminal","progress":"running ls"}\n\n');
         res.write('event: tool.completed\ndata: {"tool_name":"terminal","is_error":false}\n\n');
         res.write('event: approval.request\ndata: {"event":"approval.request","run_id":"run1","request_id":"req1","command":"rm -rf /tmp/x","description":"danger","choices":["once","session","deny"]}\n\n');
         pendingStreamRes = res;
@@ -731,6 +741,8 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
       sessionId: 'remote-s1', configId: 'model', value: encodeModelId('newapi', 'kimi-k3'),
     });
     assert.equal(switched.result.configOptions.find((o) => o.id === 'model').currentValue, encodeModelId('newapi', 'kimi-k3'));
+    const effortOption = switched.result.configOptions.find((o) => o.id === 'reasoning_effort');
+    assert.deepEqual(effortOption.options.map((o) => o.value), ['default', 'low', 'high']);
     await rpc('session/set_config_option', {
       sessionId: 'remote-s1', configId: 'reasoning_effort', value: 'high',
     });
@@ -749,6 +761,10 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.equal(deltas, 'Hello world');
     assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call' && u.title.includes('terminal')));
     assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call_update' && u.status === 'completed'));
+    const thoughts = updates.filter((u) => u.sessionUpdate === 'agent_thought_chunk').map((u) => u.content.text).join('');
+    assert.equal(thoughts, 'Plan: ');
+    assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call_update' && u.status === 'in_progress'
+      && Array.isArray(u.content) && u.content[0] && u.content[0].content && u.content[0].content.text === 'running ls'));
     const approvalReq = messages.find((m) => m.method === 'session/request_permission');
     assert.ok(approvalReq);
     assert.equal(approvalReq.params.toolCall.rawInput.command, 'rm -rf /tmp/x');
@@ -769,6 +785,45 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.ok(Array.isArray(chatBody.message));
     assert.ok(chatBody.message.some((p) => p.type === 'text' && p.text === 'run ls and approve'));
     assert.ok(chatBody.message.some((p) => p.type === 'image_url' && p.image_url.url === 'data:image/png;base64,aGVsbG8='));
+
+    // A new HTTP ACP process falls back to the persisted model cache when /api/model/options fails.
+    if (entry) { entry.stdin.end(); entry.kill(); entry = null; }
+    forceModelOptionsError = true;
+    const fallbackChild = spawn(process.execPath, [path.join(ROOT, 'hermes-acp.js')], {
+      env: Object.assign({}, process.env, { HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_RUNTIME: runtime }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    entry = fallbackChild;
+    let fallbackBuf = '';
+    const fallbackPending = new Map();
+    fallbackChild.stdout.on('data', (chunk) => {
+      fallbackBuf += chunk.toString();
+      let idx;
+      while ((idx = fallbackBuf.indexOf('\n')) >= 0) {
+        const line = fallbackBuf.slice(0, idx);
+        fallbackBuf = fallbackBuf.slice(idx + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.id !== undefined && fallbackPending.has(msg.id)) {
+          const resolve = fallbackPending.get(msg.id);
+          fallbackPending.delete(msg.id);
+          resolve(msg);
+        }
+      }
+    });
+    let fallbackId = 0;
+    const fallbackRpc = (method, params) => new Promise((resolve, reject) => {
+      const id = ++fallbackId;
+      const timer = setTimeout(() => { fallbackPending.delete(id); reject(new Error('fallback rpc timeout: ' + method)); }, 10000);
+      fallbackPending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+      fallbackChild.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    await fallbackRpc('initialize', { protocolVersion: 1 });
+    const fallbackSession = await fallbackRpc('session/new', { cwd: '/tmp', mcpServers: [] });
+    const fallbackModel = fallbackSession.result.configOptions.find((o) => o.id === 'model');
+    assert.ok(fallbackModel, 'cached model catalog was not used by HTTP ACP');
+    assert.equal(fallbackModel.options.length, 2);
+    assert.ok(fallbackModel.options.some((o) => o.value === encodeModelId('newapi', 'kimi-k3')));
   } finally {
     if (entry) { entry.stdin.end(); entry.kill(); }
     worker.stop();
