@@ -89,7 +89,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
   - モデル検出数（ローカル / SSH は ACP、HTTP は `/api/model/options`）
   - MCP ポリシー（セッションサーバーの重複排除と最大 16 件）
   - `remoteWorkspace` の対応状況
-- 結果は `[OK]` / `[FAIL]` で表示され、「診断レポートをコピー」ボタンがあります。
+- 結果は `[OK]` / `[FAIL]` で表示され、「診断レポートをコピー」と「診断レポートを保存」ボタンがあります。保存するとマスク済みレポートを `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt` としてダウンロードします。
 - レポートはプレーンテキストで、プラグインバージョン、生成時刻、モード、ターゲット、チェック項目、エラーコードを含みます。出力前に Bearer Token、`sk-*` 形式のシークレット、`api_key` / `token` / `secret` / `password` の代入、URL 内埋め込み認証情報をマスクし、設定 Token や秘密鍵の内容は含めません。
 
 ## プロファイル自動検出と環境確認

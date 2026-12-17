@@ -102,6 +102,16 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.version, ghost.version);
   assert.ok(pkg.scripts && pkg.scripts.verify && pkg.scripts.test && pkg.scripts.check);
+
+  const harness = ghost.harnesses && ghost.harnesses[0];
+  assert.ok(harness && harness.locales, 'ghost harness locales missing');
+  for (const lang of ['zh-CN', 'en', 'ja', 'ko']) {
+    assert.ok(harness.locales[lang], 'missing harness locale ' + lang);
+    assert.ok(harness.locales[lang].name && harness.locales[lang].name.trim(), 'empty harness name for ' + lang);
+    assert.ok(harness.locales[lang].description && harness.locales[lang].description.trim(), 'empty harness description for ' + lang);
+  }
+  assert.match(harness.locales['ja'].description, /Hermes/);
+  assert.match(harness.locales['ko'].description, /Hermes/);
 });
 
 test('version matrix smoke: single source version check passes', () => {

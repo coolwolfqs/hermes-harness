@@ -89,7 +89,7 @@ Provider 全量联动与预览：
   - 模型发现数量（本机 / SSH 走 ACP，HTTP 走 `/api/model/options`）
   - MCP 策略说明（会话级去重并限制最多 16 个服务）
   - `remoteWorkspace` 支持情况
-- 体检结果以 `[OK]` / `[FAIL]` 展示，并提供“复制诊断报告”按钮。
+- 体检结果以 `[OK]` / `[FAIL]` 展示，并提供“复制诊断报告”和“保存诊断报告”按钮；“保存诊断报告”会将脱敏报告下载为 `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt`。
 - 诊断报告为纯文本，包含插件版本、生成时间、模式、目标、检查项和错误码；生成前会脱敏 Bearer Token、`sk-*` 形式的密钥、`api_key` / `token` / `secret` / `password` 赋值以及 URL 内嵌凭据，不包含设置文件中的 Token 或私钥内容。
 
 Profile 自动发现与环境探测：

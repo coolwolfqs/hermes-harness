@@ -89,7 +89,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
   - 모델 검색 수(로컬 / SSH는 ACP, HTTP는 `/api/model/options`)
   - MCP 정책(세션 서버 중복 제거 및 최대 16개 제한)
   - `remoteWorkspace` 지원 여부
-- 결과는 `[OK]` / `[FAIL]`로 표시되며 “진단 보고서 복사” 버튼이 있습니다.
+- 결과는 `[OK]` / `[FAIL]`로 표시되며 “진단 보고서 복사”와 “진단 보고서 저장” 버튼이 있습니다. 저장하면 마스킹된 보고서를 `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt` 파일로 다운로드합니다.
 - 보고서는 플러그인 버전, 생성 시간, 모드, 대상, 검사 항목, 오류 코드를 포함한 일반 텍스트입니다. 출력 전 Bearer Token, `sk-*` 형식 비밀, `api_key` / `token` / `secret` / `password` 할당, URL 내장 자격 증명을 마스킹하며 설정 Token이나 개인 키 내용은 포함하지 않습니다.
 
 ## 프로필 자동 검색 및 환경 확인

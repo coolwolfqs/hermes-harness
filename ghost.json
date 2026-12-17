@@ -51,6 +51,18 @@
         "zh-CN": {
           "name": "Hermes",
           "description": "运行本机、SSH 节点或 HTTP API 上的 Hermes Agent（ACP）"
+        },
+        "en": {
+          "name": "Hermes",
+          "description": "Runs Hermes Agent (ACP) locally, over SSH, or through a Hermes HTTP API server"
+        },
+        "ja": {
+          "name": "Hermes",
+          "description": "ローカル、SSH ノード、または HTTP API 上の Hermes Agent（ACP）を実行します"
+        },
+        "ko": {
+          "name": "Hermes",
+          "description": "로컬, SSH 노드 또는 HTTP API에서 Hermes Agent(ACP)를 실행합니다"
         }
       }
     }

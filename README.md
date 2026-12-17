@@ -89,7 +89,7 @@ Diagnostics center and redacted report:
   - Model discovery count (local/SSH through ACP, HTTP through `/api/model/options`)
   - MCP policy note (session servers deduplicated and capped at 16)
   - `remoteWorkspace` support
-- Results are shown as `[OK]` / `[FAIL]` with a Copy diagnostic report button.
+- Results are shown as `[OK]` / `[FAIL]` with Copy and Save diagnostic report buttons; Save downloads the redacted report as `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt`.
 - The report is plain text containing plugin version, timestamp, mode, target, checks and error codes. Before output it redacts Bearer tokens, `sk-*` secrets, `api_key` / `token` / `secret` / `password` assignments and credentials embedded in URLs; it never includes the settings Token or private key contents.
 
 Profile discovery and environment probe:

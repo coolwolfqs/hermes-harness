@@ -1,0 +1,383 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+
+class FakeElement {
+  constructor(id, tag) {
+    this.id = id || '';
+    this.tagName = String(tag || 'div').toUpperCase();
+    this.children = [];
+    this.options = [];
+    this.parent = null;
+    this.listeners = {};
+    this.attributes = {};
+    this.style = {};
+    this._text = '';
+    this._value = '';
+    this._innerHTML = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = false;
+    this.placeholder = '';
+    this.href = '';
+    this.download = '';
+  }
+  get textContent() { return this._text; }
+  set textContent(value) { this._text = String(value == null ? '' : value); }
+  get value() { return this._value; }
+  set value(value) { this._value = String(value == null ? '' : value); }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(value) {
+    this._innerHTML = String(value == null ? '' : value);
+    this.children = [];
+    if (this.tagName === 'SELECT') this.options = [];
+  }
+  appendChild(child) {
+    if (child.parent) child.remove();
+    child.parent = this;
+    this.children.push(child);
+    if (this.tagName === 'SELECT' && child.tagName === 'OPTION') this.options.push(child);
+    return child;
+  }
+  removeChild(child) {
+    const index = this.children.indexOf(child);
+    if (index >= 0) this.children.splice(index, 1);
+    if (this.tagName === 'SELECT') {
+      const opt = this.options.indexOf(child);
+      if (opt >= 0) this.options.splice(opt, 1);
+    }
+    child.parent = null;
+    return child;
+  }
+  remove() { if (this.parent) this.parent.removeChild(this); }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name]; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  addEventListener(type, fn) { (this.listeners[type] || (this.listeners[type] = [])).push(fn); }
+  async dispatch(type, event) {
+    const evt = Object.assign({ type, target: this, preventDefault() {} }, event || {});
+    for (const fn of this.listeners[type] || []) await fn(evt);
+  }
+  async click() {
+    if (this.tagName === 'A' && this._onClick) { this._onClick(this); return; }
+    return this.dispatch('click', {});
+  }
+  select() { this.selected = true; }
+}
+
+function buildSettingsHarness() {
+  const html = fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8');
+  const elements = {};
+  const tagRe = /<([a-z0-9]+)[^>]*\bid="([^"]+)"[^>]*>/gi;
+  let match;
+  while ((match = tagRe.exec(html))) {
+    const tag = match[1];
+    const id = match[2];
+    const el = new FakeElement(id, tag);
+    if (/type="checkbox"/i.test(match[0])) el.type = 'checkbox';
+    if (/hidden(?:\s|>)/i.test(match[0])) el.hidden = true;
+    elements[id] = el;
+  }
+  const selectRe = /<select[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/select>/gi;
+  while ((match = selectRe.exec(html))) {
+    const el = elements[match[1]];
+    if (!el) continue;
+    const optRe = /<option\s+value="([^"]*)"/gi;
+    let opt;
+    while ((opt = optRe.exec(match[2]))) {
+      const option = new FakeElement('', 'option');
+      option.value = opt[1];
+      option.textContent = opt[1];
+      el.appendChild(option);
+    }
+  }
+  const body = new FakeElement('body', 'body');
+  const requests = [];
+  const downloads = [];
+  const copied = [];
+  const blobs = [];
+  const postedResponses = [];
+  const now = new Date();
+
+  const baseConfig = {
+    mode: 'local', profile: 'cindy', hermesPath: '', cindyProviderId: 'newapi', syncScope: 'url',
+    sshHost: '', sshCwd: '', sshPort: '', sshIdentityFile: '', sshProxyJump: '',
+    sshHermesPath: '', sshExtraArgs: '', sshProfile: '', baseUrl: '', allowInsecureHttp: false,
+  };
+
+  function providerList(profile) {
+    if (profile === 'work') {
+      return {
+        ok: true,
+        autoProviderId: 'api-b', autoSource: 'hermes-profile', hermesProvider: 'api-b', hermesProviderSource: 'model.provider',
+        providers: [
+          { id: 'newapi', name: 'Locl-API', baseUrl: 'http://10.1.1.22:3000/v1', runtimeKeys: ['pi'], modelCount: 19 },
+          { id: 'api-b', name: 'Work API', baseUrl: 'http://work.local/v1', runtimeKeys: ['pi'], modelCount: 7 },
+        ],
+      };
+    }
+    return {
+      ok: true,
+      autoProviderId: 'newapi', autoSource: 'hermes-profile', hermesProvider: 'newapi', hermesProviderSource: 'model.provider',
+      providers: [
+        { id: 'newapi', name: 'Locl-API', baseUrl: 'http://10.1.1.22:3000/v1', runtimeKeys: ['pi'], modelCount: 19 },
+        { id: 'other', name: 'Other', baseUrl: 'http://other.local/v1', runtimeKeys: ['claude-code'], modelCount: 2 },
+      ],
+    };
+  }
+
+  const modelCache = {
+    ok: true, source: 'local', kind: 'acp', hasCache: true, hit: true, modelCount: 3,
+    fresh: true, stale: false, updatedAt: now.getTime(), lastSuccessAt: now.getTime(),
+    lastAttemptAt: now.getTime(), lastError: null, ttlMs: 1800000, failureRetryMs: 60000,
+    nextRefreshAt: now.getTime() + 1800000, refreshing: false,
+  };
+  const publish = {
+    http: 200, available: true, models: 3,
+    sync: { ok: true, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' },
+    modelCache,
+  };
+
+  function responseFor(msg) {
+    switch (msg.type) {
+      case 'config-get':
+        return { type: 'config-result', reqId: msg.reqId, ok: true, config: baseConfig };
+      case 'config-save':
+        return { type: 'config-save-result', reqId: msg.reqId, ok: true, config: msg.config, publish, sync: publish.sync };
+      case 'provider-list':
+        return { type: 'provider-list-result', reqId: msg.reqId, ok: true, result: providerList(msg.profile) };
+      case 'profile-list':
+        return { type: 'profile-list-result', reqId: msg.reqId, ok: true, result: { ok: true, profiles: [
+          { id: 'default', exists: true }, { id: 'cindy', exists: true }, { id: 'work', exists: true },
+        ] } };
+      case 'model-cache-status':
+        return { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: modelCache };
+      case 'status-refresh':
+        return { type: 'status-result', reqId: msg.reqId, ok: true, publish };
+      case 'sync-preview':
+        return { type: 'sync-preview-result', reqId: msg.reqId, ok: true, preview: {
+          ok: true, changed: true, providerId: msg.providerId || 'newapi', auto: !msg.providerId,
+          profile: msg.profile, scope: msg.syncScope, warnings: [],
+          changes: [
+            { kind: 'baseUrl', path: 'providers.newapi.base_url', from: 'http://old/v1', to: 'http://new/v1' },
+            { kind: 'models', path: 'providers.newapi.models', added: ['m1'], removed: ['old'], kept: ['m2'] },
+          ],
+        } };
+      case 'env-probe':
+        return { type: 'env-probe-result', reqId: msg.reqId, ok: true, probe: {
+          ok: true, mode: 'local', target: 'profile cindy', version: 'v1.2.3',
+          checks: [
+            { id: 'hermes', ok: true, value: 'v1.2.3' },
+            { id: 'profiles', ok: true, value: ['default', 'cindy', 'work'], selected: 'cindy' },
+          ],
+          remoteWorkspace: { supported: true },
+        } };
+      case 'run-diagnostics':
+        return { type: 'run-diagnostics-result', reqId: msg.reqId, ok: true, diagnostics: {
+          ok: true, mode: 'local', pluginVersion: '1.9.0', remoteWorkspace: { supported: true },
+          checks: [
+            { id: 'mcp', ok: true, value: 'dedupe + max 16' },
+            { id: 'modelDiscovery', ok: true, value: '3 models' },
+          ],
+          report: 'Hermes Harness diagnostics\npluginVersion: 1.9.0\nmode: local\n',
+        } };
+      default:
+        return { type: msg.type + '-result', reqId: msg.reqId, ok: false, error: 'unknown' };
+    }
+  }
+
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; FakeBroadcastChannel.instances.push(this); }
+    postMessage(msg) {
+      requests.push(msg);
+      const reply = responseFor(msg);
+      postedResponses.push(reply);
+      queueMicrotask(() => {
+        if (typeof this.onmessage === 'function') this.onmessage({ data: reply });
+      });
+    }
+  }
+  FakeBroadcastChannel.instances = [];
+
+  const document = {
+    documentElement: { lang: '' },
+    body,
+    getElementById(id) { return elements[id] || null; },
+    createElement(tag) {
+      const el = new FakeElement('', tag);
+      if (String(tag).toLowerCase() === 'a') el._onClick = (a) => downloads.push({ href: a.href, download: a.download, style: a.style });
+      return el;
+    },
+    execCommand() { return true; },
+  };
+
+  const fetchCalls = [];
+  const navigator = {
+    language: 'zh-CN',
+    clipboard: { async writeText(text) { copied.push(text); } },
+  };
+  class FakeBlob {
+    constructor(parts, options) {
+      this.parts = parts;
+      this.type = options && options.type;
+      blobs.push(this);
+    }
+  }
+  const URLMock = {
+    createObjectURL(blob) { return 'blob:hermes-test-' + (blobs.indexOf(blob) + 1); },
+    revokeObjectURL() {},
+  };
+  const fetch = async (url, options) => {
+    fetchCalls.push({ url, options: options || {} });
+    if (url === '/secrets' && (!options || !options.method || options.method === 'GET')) {
+      return { ok: true, status: 200, async json() { return [{ key: 'hermes_api_token', saved: true, tail: 'abcd' }]; } };
+    }
+    if (url === '/secrets/hermes_api_token' && options && options.method === 'PUT') {
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    }
+    if (url === '/harnesses/open-settings') {
+      return options && options.method === 'POST'
+        ? { ok: true, status: 200, async text() { return ''; } }
+        : { ok: false, status: 405, async text() { return ''; } };
+    }
+    return { ok: true, status: 200, async json() { return {}; }, async text() { return ''; } };
+  };
+
+  const context = {
+    document, navigator, fetch, BroadcastChannel: FakeBroadcastChannel, Blob: FakeBlob, URL: URLMock,
+    console, setTimeout, clearTimeout, Date, JSON, Promise,
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8'), context, { filename: 'settings.js' });
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 30));
+  async function waitFor(predicate, label) {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await wait(10);
+    }
+    throw new Error('timed out waiting for ' + (label || 'condition'));
+  }
+
+  return { elements, requests, postedResponses, downloads, copied, blobs, fetchCalls, wait, waitFor, context };
+}
+
+test('settings page initializes and performs provider, preview, probe and diagnostics actions', async () => {
+  const h = buildSettingsHarness();
+  const { elements, requests, waitFor } = h;
+
+  await waitFor(() => requests.some((r) => r.type === 'provider-list') && elements['cindy-provider'].options.length >= 3, 'initial provider load');
+  assert.equal(h.elements['status-badge'].textContent.includes('3'), true);
+  assert.equal(h.elements['sync-status'].textContent.includes('newapi'), true);
+  assert.equal(h.elements['model-cache-status'].textContent.includes('3'), true);
+  assert.equal(h.elements['model-cache-status'].getAttribute('data-tone'), 'success');
+  assert.match(h.elements['cindy-provider'].options[0].textContent, /newapi/);
+  assert.equal(h.elements['cindy-provider'].value, 'newapi');
+  assert.equal(h.elements['token-status'].textContent.includes('abcd'), true);
+
+  // Changing the unsaved profile sends the new profile to provider-list and updates auto-match tags.
+  h.elements['profile'].value = 'work';
+  await h.elements['profile'].dispatch('change');
+  await waitFor(() => requests.some((r) => r.type === 'provider-list' && r.profile === 'work'), 'profile provider reload');
+  await waitFor(() => h.elements['cindy-provider'].options.some((o) => /api-b/.test(o.textContent)), 'auto-match update');
+  assert.equal(h.elements['cindy-provider'].value, 'newapi');
+
+  // A configured provider missing from the new list shows a warning while keeping its value.
+  h.elements['profile'].value = 'cindy';
+  h.elements['cindy-provider'].value = 'removed-provider';
+  h.elements['ssh-profile'].value = '';
+  const missing = await h.elements['profile'].dispatch('change');
+  void missing;
+  await waitFor(() => h.elements['provider-hint'].hidden === false && h.elements['provider-hint'].textContent.includes('removed-provider'), 'missing provider hint');
+  assert.equal(h.elements['provider-hint'].getAttribute('data-tone'), 'warning');
+  assert.equal(h.elements['cindy-provider'].value, 'removed-provider');
+
+  // Restore selected provider, change scope, preview sync.
+  h.elements['cindy-provider'].value = 'newapi';
+  h.elements['sync-scope'].value = 'url+models';
+  await h.elements['sync-preview-btn'].click();
+  const previewReq = requests.find((r) => r.type === 'sync-preview');
+  assert.ok(previewReq);
+  assert.equal(previewReq.providerId, 'newapi');
+  assert.equal(previewReq.profile, 'cindy');
+  assert.equal(previewReq.syncScope, 'url+models');
+  assert.equal(h.elements['sync-preview'].hidden, false);
+  assert.match(h.elements['sync-preview'].textContent, /providers\.newapi\.models/);
+  assert.match(h.elements['sync-preview'].textContent, /m1/);
+  assert.equal(h.elements['sync-preview'].getAttribute('data-tone'), 'success');
+
+  // Save settings via the real click handler.
+  await h.elements['save'].click();
+  const saveReq = requests.find((r) => r.type === 'config-save');
+  assert.ok(saveReq);
+  assert.equal(saveReq.config.syncScope, 'url+models');
+  assert.equal(saveReq.config.profile, 'cindy');
+  assert.match(h.elements['message'].textContent, /已保存/);
+
+  // Probe environment.
+  await h.elements['probe-btn'].click();
+  assert.equal(h.elements['probe-result'].hidden, false);
+  assert.match(h.elements['probe-result'].textContent, /\[OK\]/);
+  assert.equal(h.elements['probe-result'].getAttribute('data-tone'), 'success');
+
+  // Diagnostics + copy + save report download.
+  await h.elements['diagnostics-btn'].click();
+  assert.equal(h.elements['diagnostics-result'].hidden, false);
+  assert.match(h.elements['diagnostics-result'].textContent, /1\.9\.0/);
+  assert.equal(h.elements['copy-report-btn'].hidden, false);
+  assert.equal(h.elements['save-report-btn'].hidden, false);
+  await h.elements['copy-report-btn'].click();
+  assert.equal(h.copied.length, 1);
+  assert.match(h.copied[0], /Hermes Harness diagnostics/);
+  await h.elements['save-report-btn'].click();
+  assert.equal(h.downloads.length, 1);
+  assert.match(h.downloads[0].download, /^hermes-harness-diagnostics-\d{8}-\d{6}\.txt$/);
+  assert.equal(h.downloads[0].href, 'blob:hermes-test-1');
+  assert.match(h.blobs[0].parts.join(''), /Hermes Harness diagnostics/);
+  assert.equal(h.elements['message'].getAttribute('data-tone'), 'success');
+
+  // Refresh re-runs status refresh and reloads provider/cache state.
+  const beforeRefresh = requests.filter((r) => r.type === 'status-refresh').length;
+  await h.elements['refresh'].click();
+  assert.ok(requests.filter((r) => r.type === 'status-refresh').length > beforeRefresh);
+  assert.match(h.elements['message'].textContent, /已重新检测/);
+});
+
+test('settings page HTTP mode validates plaintext confirmation and saves vault token without leaking it', async () => {
+  const h = buildSettingsHarness();
+  const { elements, requests, fetchCalls, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'provider-list'), 'init');
+
+  elements['mode'].value = 'http';
+  await elements['mode'].dispatch('change');
+  assert.equal(elements['http-section'].hidden, false);
+  assert.equal(elements['local-section'].hidden, true);
+  elements['base-url'].value = 'http://10.1.1.55:8642';
+  await elements['base-url'].dispatch('input');
+  assert.equal(elements['insecure-warning'].hidden, false);
+
+  // Plain HTTP without confirmation is rejected before fetch/config-save.
+  await elements['save'].click();
+  assert.match(elements['message'].textContent, /明文 HTTP/);
+  assert.equal(requests.some((r) => r.type === 'config-save' && r.config.mode === 'http'), false);
+
+  elements['allow-insecure'].checked = true;
+  elements['api-token'].value = 'vault-secret-token';
+  await elements['save'].click();
+  const tokenPut = fetchCalls.find((c) => c.url === '/secrets/hermes_api_token' && c.options.method === 'PUT');
+  assert.ok(tokenPut);
+  assert.match(tokenPut.options.body, /vault-secret-token/);
+  const saveReq = requests.filter((r) => r.type === 'config-save').pop();
+  assert.ok(saveReq);
+  assert.equal(saveReq.config.mode, 'http');
+  assert.equal(saveReq.config.baseUrl, 'http://10.1.1.55:8642');
+  assert.equal(saveReq.config.allowInsecureHttp, true);
+  assert.ok(!JSON.stringify(saveReq).includes('vault-secret-token'), 'token must not be sent to config-save');
+  assert.equal(elements['api-token'].value, '');
+});
