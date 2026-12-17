@@ -96,7 +96,7 @@ test('supported UI locales, docs mappings and settings elements are consistent',
   }
 
   const html = fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8');
-  for (const id of ['profile', 'ssh-profile', 'sync-scope', 'sync-preview-btn', 'probe-btn', 'diagnostics-btn', 'copy-report-btn', 'probe-result', 'diagnostics-result']) {
+  for (const id of ['profile', 'ssh-profile', 'cindy-provider', 'sync-scope', 'sync-preview-btn', 'probe-btn', 'diagnostics-btn', 'copy-report-btn', 'probe-result', 'diagnostics-result']) {
     assert.ok(html.includes('id="' + id + '"'), 'missing settings element ' + id);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

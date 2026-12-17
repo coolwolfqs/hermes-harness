@@ -13,6 +13,7 @@
   var tokenTail = '';
   var localProfileCache = [];
   var sshProfileCache = [];
+  var localProviderCache = [];
   var lastDiagnosticReport = '';
 
   var STR = {
@@ -40,7 +41,7 @@
       pathLabel: 'hermes 可执行文件路径（可选）',
       pathHelp: '留空自动查找（~/.local/bin、Homebrew、PATH）。填写绝对路径时，保存前会先运行 hermes --version 验证。',
       providerLabel: 'Cindy 供应商 ID（同步 base_url）',
-      providerHelp: '插件启动、刷新和定时检查时，会把这个 Cindy 供应商的 baseUrl 同步到 Hermes profile 的 base_url；API key 仍使用 Hermes profile 自己的 .env。默认 newapi。',
+      providerHelp: '从 Cindy 本地供应商列表选择要同步的供应商；插件启动、刷新和定时检查时，会把这个供应商的 baseUrl 同步到 Hermes profile 的 base_url；API key 仍使用 Hermes profile 自己的 .env。',
       syncScopeLabel: '同步范围',
       syncScopeUrl: '仅同步 base_url',
       syncScopeUrlModels: 'base_url + 模型清单',
@@ -170,7 +171,7 @@
       pathLabel: 'hermes executable path (optional)',
       pathHelp: 'Leave blank to search automatically (~/.local/bin, Homebrew, PATH). An absolute path is checked with hermes --version before saving.',
       providerLabel: 'Cindy provider ID (base_url sync)',
-      providerHelp: 'On startup, refresh and a periodic check, the plugin syncs this Cindy provider baseUrl into the Hermes profile base_url; API keys still come from the Hermes profile .env. Defaults to newapi.',
+      providerHelp: 'Choose a provider from the local Cindy provider list. On startup, refresh and a periodic check, the plugin syncs this provider’s baseUrl into the Hermes profile base_url; API keys still come from the Hermes profile .env.',
       syncScopeLabel: 'Sync scope',
       syncScopeUrl: 'Only base_url',
       syncScopeUrlModels: 'base_url + model list',
@@ -300,7 +301,7 @@
       pathLabel: 'hermes 実行ファイルパス（任意）',
       pathHelp: '空欄なら自動検索します（~/.local/bin、Homebrew、PATH）。絶対パスを指定すると保存前に hermes --version で確認します。',
       providerLabel: 'Cindy プロバイダー ID（base_url 同期）',
-      providerHelp: '起動時、更新時、定期チェック時に、この Cindy プロバイダーの baseUrl を Hermes プロファイルの base_url に同期します。API キーは Hermes プロファイル自身の .env を使用します。既定は newapi です。',
+      providerHelp: 'Cindy ローカルプロバイダー一覧から同期するプロバイダーを選択します。起動時、更新時、定期チェック時に、このプロバイダーの baseUrl を Hermes プロファイルの base_url に同期します。API キーは Hermes プロファイル自身の .env を使用します。',
       syncScopeLabel: '同期スコープ',
       syncScopeUrl: 'base_url のみ同期',
       syncScopeUrlModels: 'base_url + モデル一覧',
@@ -430,7 +431,7 @@
       pathLabel: 'hermes 실행 파일 경로(선택)',
       pathHelp: '비워 두면 자동 검색합니다(~/.local/bin, Homebrew, PATH). 절대 경로를 입력하면 저장 전에 hermes --version으로 확인합니다.',
       providerLabel: 'Cindy 공급자 ID(base_url 동기화)',
-      providerHelp: '시작, 새로고침, 주기적 확인 시 이 Cindy 공급자의 baseUrl을 Hermes 프로필 base_url로 동기화합니다. API 키는 Hermes 프로필 자체의 .env를 사용합니다. 기본값은 newapi입니다.',
+      providerHelp: 'Cindy 로컬 공급자 목록에서 동기화할 공급자를 선택합니다. 시작, 새로고침, 주기적 확인 시 이 공급자의 baseUrl을 Hermes 프로필 base_url로 동기화합니다. API 키는 Hermes 프로필 자체의 .env를 사용합니다.',
       syncScopeLabel: '동기화 범위',
       syncScopeUrl: 'base_url만 동기화',
       syncScopeUrlModels: 'base_url + 모델 목록',
@@ -586,6 +587,7 @@
     $('probe-btn').textContent = t.probeEnvironment;
     $('diagnostics-btn').textContent = t.diagnosticsButton;
     $('copy-report-btn').textContent = t.copyReport;
+    fillProviderSelect($('cindy-provider').value || 'newapi');
     fillProfileSelect($('profile').value || 'cindy');
     fillSshProfileSelect($('ssh-profile').value || '');
     $('save').textContent = t.save;
@@ -717,6 +719,39 @@
     setSelectOptions($('ssh-profile'), entries, current);
   }
 
+  function fillProviderSelect(selected) {
+    var current = selected !== undefined ? selected : ($('cindy-provider').value || 'newapi');
+    current = current || 'newapi';
+    var entries = [];
+    var found = false;
+    for (var i = 0; i < localProviderCache.length; i++) {
+      var p = localProviderCache[i] || {};
+      var id = String(p.id || '');
+      if (!id) continue;
+      var parts = [];
+      if (p.name && p.name !== id) parts.push(p.name + ' (' + id + ')');
+      else parts.push(id);
+      if (p.baseUrl) parts.push(p.baseUrl);
+      if (typeof p.modelCount === 'number' && p.modelCount > 0) parts.push(t.models(p.modelCount));
+      entries.push({ id: id, label: parts.join(' · ') });
+      if (id === current) found = true;
+    }
+    if (!found) entries.push({ id: current, label: current });
+    setSelectOptions($('cindy-provider'), entries, current);
+  }
+
+  async function loadProviders(selected) {
+    var current = selected !== undefined ? selected : ($('cindy-provider').value || 'newapi');
+    current = current || 'newapi';
+    try {
+      var res = await request('provider-list', {}, 8000);
+      if (res.ok && res.result && res.result.ok && Array.isArray(res.result.providers)) {
+        localProviderCache = res.result.providers;
+      }
+    } catch (e) { /* keep fallback option */ }
+    fillProviderSelect(current);
+  }
+
   async function loadProfiles(selected) {
     var current = selected !== undefined ? selected : ($('profile').value || 'cindy');
     try {
@@ -732,7 +767,7 @@
     $('mode').value = (cfg.mode === 'ssh' || cfg.mode === 'http') ? cfg.mode : 'local';
     fillProfileSelect(cfg.profile || 'cindy');
     $('hermes-path').value = cfg.hermesPath || '';
-    $('cindy-provider').value = cfg.cindyProviderId || 'newapi';
+    fillProviderSelect(cfg.cindyProviderId || 'newapi');
     $('sync-scope').value = cfg.syncScope || 'url';
     $('ssh-host').value = cfg.sshHost || '';
     $('ssh-cwd').value = cfg.sshCwd || '';
@@ -989,6 +1024,7 @@
       if (res.ok) {
         showPublish(res.publish);
         loadProfiles($('profile').value || 'cindy');
+        loadProviders($('cindy-provider').value || 'newapi');
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -1113,6 +1149,7 @@
       if (res.ok) {
         fillForm(res.config || {});
         loadProfiles((res.config && res.config.profile) || 'cindy');
+        loadProviders((res.config && res.config.cindyProviderId) || 'newapi');
         setMessage('');
         request('status-refresh', {}, 15000).then(function (r) {
           if (r.ok) showPublish(r.publish);

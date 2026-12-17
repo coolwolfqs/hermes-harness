@@ -374,6 +374,7 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'syncFromCindy') return { ok: true, result: { ok: true, changed: true, source: 'cindy', providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1' } };
           if (req.method === 'syncPreview') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, scope: req.params.syncScope, baseUrl: 'http://10.1.1.22:3000/v1', changes: [{ kind: 'baseUrl', path: 'providers.newapi.base_url', from: 'old', to: 'http://10.1.1.22:3000/v1' }], models: null, warnings: [] } };
           if (req.method === 'listProfiles') return { ok: true, result: { ok: true, profiles: [{ id: 'default', exists: true }, { id: 'work', exists: true }] } };
+          if (req.method === 'listCindyProviders') return { ok: true, result: { ok: true, providers: [{ id: 'newapi', name: 'Locl-API', baseUrl: 'http://10.1.1.22:3000/v1', runtimeKeys: ['pi'], modelCount: 19 }, { id: 'other', name: 'Other', baseUrl: 'http://other/v1', runtimeKeys: ['pi'], modelCount: 2 }] } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
           if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.9.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
@@ -432,6 +433,12 @@ test('logic page relays settings requests and publishes harness state', async ()
   const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
   assert.equal(profilesRes.ok, true);
   assert.equal(profilesRes.result.profiles[1].id, 'work');
+
+  await channel.onmessage({ data: { type: 'provider-list', reqId: 'providers-1' } });
+  const providersRes = posted.find((m) => m.reqId === 'providers-1');
+  assert.equal(providersRes.ok, true);
+  assert.equal(providersRes.result.providers.length, 2);
+  assert.equal(providersRes.result.providers[0].id, 'newapi');
 
   await channel.onmessage({ data: { type: 'env-probe', reqId: 'probe-1', config: { mode: 'local' } } });
   const probeRes = posted.find((m) => m.reqId === 'probe-1');
@@ -2092,4 +2099,39 @@ test('logic page advertises remoteWorkspace for SSH mode', async () => {
   assert.equal(putBodies[0].harnesses[0].remoteWorkspace, true);
   assert.equal(putBodies[0].harnesses[0].modes.length, 2);
   assert.ok(hostHandler);
+});
+
+
+test('worker lists Cindy providers with runtime summary and filtered model counts', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL, sort_order integer DEFAULT 0 NOT NULL, created_at integer NOT NULL, updated_at integer NOT NULL, auth text)');
+  const insert = db.prepare('INSERT INTO custom_providers (id,name,runtimes,sort_order,created_at,updated_at,auth) VALUES (?,?,?,?,?,?,?)');
+  insert.run('alpha', 'Alpha', JSON.stringify({
+    pi: { baseUrl: 'http://alpha/v1', models: [{ id: 'chat-a' }, { id: 'bge-m3' }, { id: 'laya-decision' }, { id: 'chat-a' }] },
+  }), 2, 1, 1, 'secret-auth-alpha');
+  insert.run('beta', 'Beta', JSON.stringify({
+    'claude-code': { baseUrl: 'http://beta:3000/', models: [{ id: 'model-b' }, { id: 'model-c' }], wireProtocol: 'anthropic-messages' },
+  }), 1, 1, 1, 'secret-auth-beta');
+  insert.run('broken', 'Broken', 'not-json', 3, 1, 1, 'secret-auth-broken');
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const result = await worker.call('listCindyProviders', {});
+    assert.equal(result.result.ok, true);
+    assert.deepEqual(result.result.providers, [
+      { id: 'beta', name: 'Beta', baseUrl: 'http://beta:3000', runtimeKeys: ['claude-code'], modelCount: 2, invalid: false },
+      { id: 'alpha', name: 'Alpha', baseUrl: 'http://alpha/v1', runtimeKeys: ['pi'], modelCount: 1, invalid: false },
+      { id: 'broken', name: 'Broken', baseUrl: '', runtimeKeys: [], modelCount: 0, invalid: true },
+    ]);
+    assert.ok(!JSON.stringify(result.result).includes('secret-auth'));
+  } finally {
+    worker.stop();
+  }
 });

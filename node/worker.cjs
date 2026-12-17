@@ -541,6 +541,61 @@ function readCindyProviderBaseUrl(providerId) {
   return { ok: false, error: 'cindy-provider-read-failed', message: lastError };
 }
 
+function summarizeCindyProvider(row) {
+  const id = String((row && row.id) || '').trim();
+  if (!id) return null;
+  const name = String((row && row.name) || '').trim() || id;
+  let runtimes = null;
+  try { runtimes = JSON.parse(row.runtimes); } catch { runtimes = null; }
+  if (!runtimes || typeof runtimes !== 'object' || Array.isArray(runtimes)) {
+    return { id, name, baseUrl: '', runtimeKeys: [], modelCount: 0, invalid: true };
+  }
+  const runtimeKeys = Object.keys(runtimes).filter((key) => runtimes[key] && typeof runtimes[key] === 'object' && !Array.isArray(runtimes[key]));
+  const runtime = pickRuntime(runtimes);
+  const baseUrl = normalizeBaseUrl(runtime && runtime.baseUrl) || '';
+  const models = modelsFromRuntime(runtime);
+  return { id, name, baseUrl, runtimeKeys, modelCount: models.length, invalid: !baseUrl };
+}
+
+function listCindyProviders() {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require('node:sqlite')); } catch { return { ok: false, error: 'sqlite-unavailable' }; }
+  const files = paths.cindyDbCandidates();
+  if (!files.length) return { ok: false, error: 'cindy-db-not-found' };
+  let sawValidDb = false;
+  let sawSchemaIssue = false;
+  let lastError = '';
+  for (const file of files) {
+    let db = null;
+    try {
+      db = new DatabaseSync(file, { readOnly: true });
+      try { db.exec('PRAGMA busy_timeout = 1500'); } catch { /* best effort */ }
+      const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_providers'").get();
+      if (!table) { sawSchemaIssue = true; continue; }
+      const columns = db.prepare('PRAGMA table_info(custom_providers)').all();
+      if (!Array.isArray(columns)
+          || !columns.some((col) => col && col.name === 'runtimes')
+          || !columns.some((col) => col && col.name === 'id')
+          || !columns.some((col) => col && col.name === 'name')) {
+        sawSchemaIssue = true;
+        continue;
+      }
+      sawValidDb = true;
+      const order = columns.some((col) => col && col.name === 'sort_order') ? ' ORDER BY sort_order, id' : ' ORDER BY id';
+      const rows = db.prepare('SELECT id, name, runtimes FROM custom_providers' + order).all();
+      const providers = rows.map(summarizeCindyProvider).filter(Boolean);
+      if (providers.length) return { ok: true, providers };
+    } catch (e) {
+      lastError = String((e && e.message) || e).slice(0, 200);
+    } finally {
+      try { if (db) db.close(); } catch { /* ignore */ }
+    }
+  }
+  if (sawValidDb) return { ok: true, providers: [] };
+  if (sawSchemaIssue) return { ok: false, error: 'cindy-schema-unsupported' };
+  return { ok: false, error: 'cindy-provider-read-failed', message: lastError };
+}
+
 function parseSyncScope(value) {
   const scope = String(value == null ? '' : value).trim();
   return (scope === 'url' || scope === 'url+models' || scope === 'full') ? scope : '';
@@ -1161,6 +1216,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (req.method === 'models') {
     listModels(readConfig(), req).then((result) => reply({ jsonrpc: '2.0', id, result }),
       (e) => fail(-32000, String((e && e.message) || e).slice(0, 300)));
+    return;
+  }
+  if (req.method === 'listCindyProviders') {
+    try {
+      reply({ jsonrpc: '2.0', id, result: listCindyProviders() });
+    } catch (e) {
+      reply({ jsonrpc: '2.0', id, result: { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) } });
+    }
     return;
   }
   if (req.method === 'listProfiles') {

@@ -245,6 +245,13 @@ if (channel) {
         channel.postMessage({ type: 'config-save-result', reqId: msg.reqId, ok: true, config: saved.config, publish, sync: providerSync });
         return;
       }
+      if (msg.type === 'provider-list') {
+        const r = await cindy.node.request({ method: 'listCindyProviders', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'provider-list-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'provider-list-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'profile-list') {
         const r = await cindy.node.request({ method: 'listProfiles', params: {} });
         channel.postMessage(r.ok
@@ -293,6 +300,8 @@ if (channel) {
         channel.postMessage({ type: 'sync-preview-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'profile-list') {
         channel.postMessage({ type: 'profile-list-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'provider-list') {
+        channel.postMessage({ type: 'provider-list-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'env-probe') {
         channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'run-diagnostics') {
