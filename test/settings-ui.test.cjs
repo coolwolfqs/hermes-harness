@@ -230,17 +230,17 @@ function buildSettingsHarness(options) {
       }
       case 'run-diagnostics':
         return { type: 'run-diagnostics-result', reqId: msg.reqId, ok: true, diagnostics: {
-          ok: true, mode: 'local', pluginVersion: '1.13.0', remoteWorkspace: { supported: true },
+          ok: true, mode: 'local', pluginVersion: '1.14.0', remoteWorkspace: { supported: true },
           checks: [
             { id: 'mcp', ok: true, value: 'dedupe + max 16' },
             { id: 'modelDiscovery', ok: true, value: '3 models' },
           ],
           suggestions: [{ code: 'model-discovery', checkId: 'modelDiscovery', severity: 'warning', message: 'Refresh models' }],
-          report: 'Hermes Harness diagnostics\npluginVersion: 1.13.0\nmode: local\n',
+          report: 'Hermes Harness diagnostics\npluginVersion: 1.14.0\nmode: local\n',
         } };
       case 'diagnostics-history':
         return { type: 'diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: empty ? [] : [
-          { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.13.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile', report: 'Hermes Harness diagnostics\npluginVersion: 1.13.0\nmode: local\nhistory: true\n' },
+          { at: now.getTime(), ok: false, mode: 'local', pluginVersion: '1.14.0', issueCount: 2, suggestionCount: 1, error: 'invalid-profile', report: 'Hermes Harness diagnostics\npluginVersion: 1.14.0\nmode: local\nhistory: true\n' },
         ] } };
       case 'clear-diagnostics-history':
         return { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
@@ -389,7 +389,7 @@ test('settings page initializes and performs provider, preview, probe and diagno
   // Diagnostics + copy + save report download.
   await h.elements['diagnostics-btn'].click();
   assert.equal(h.elements['diagnostics-result'].hidden, false);
-  assert.match(h.elements['diagnostics-result'].textContent, /1\.13\.0/);
+  assert.match(h.elements['diagnostics-result'].textContent, /1\.14\.0/);
   assert.match(h.elements['diagnostics-result'].textContent, /修复建议/);
   assert.match(h.elements['diagnostics-result'].textContent, /确认 Hermes 供应商已配置聊天模型/);
   assert.match(h.elements['diagnostics-history'].textContent, /invalid-profile/);

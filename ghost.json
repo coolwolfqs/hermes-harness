@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.13.0：相较 1.12.0，增强 Windows/Linux 跨平台适配：Windows Hermes .cmd/.bat shim 经 cmd.exe 加引号参数启动，重命名锁自动重试，文件 symlink 不可用时远程工作区凭据复制回退；适配 Hermes v1.0.6 ACP 新能力：session/fork 转发与隔离处理、HTTP ACP session/fork 与 sessionCapabilities、fork 继承模型与推理档位，本地远程工作区临时 profile 强制 gateway.standalone: true；HTTP/SSH 边界增强：HTTP 桥接路径白名单与路径穿越/编码穿越拒绝、远端错误消息脱敏、SSE 事件 1 MiB 缓冲上限；SSH 目标拒绝前导连字符并支持方括号 IPv6 主机。",
+  "releaseNotes": "1.14.0：相较 1.13.0，补齐 HTTP API 模式下剩余 ACP 会话能力：initialize 的 sessionCapabilities 增加 list；新增 session/list 代理 GET /api/sessions 分页并映射 sessionId/cwd/title/updatedAt；session/load 与 session/resume 在响应前读取 /api/sessions/{id}/messages 回放历史为 user_message_chunk、agent_thought_chunk、agent_message_chunk、tool_call 与 tool_call_update，回放失败采用 best-effort 降级；同步更新测试与四语言 README。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
