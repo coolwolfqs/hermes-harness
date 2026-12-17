@@ -102,6 +102,9 @@
       diagnosticsFailed: '体检失败',
       diagnosticsTitle: '体检结果',
       copyReport: '复制诊断报告',
+      saveReport: '保存诊断报告',
+      reportSaved: '已开始下载脱敏诊断报告。',
+      reportSaveFailed: '保存诊断报告失败。',
       reportCopied: '已复制脱敏诊断报告。',
       reportCopyFailed: '复制失败，请手动选择报告文本。',
       probeCheckProfileConfig: 'Profile 配置',
@@ -235,6 +238,9 @@
       diagnosticsFailed: 'Diagnostics failed',
       diagnosticsTitle: 'Diagnostics result',
       copyReport: 'Copy diagnostic report',
+      saveReport: 'Save diagnostic report',
+      reportSaved: 'Started downloading the redacted diagnostic report.',
+      reportSaveFailed: 'Could not save the diagnostic report.',
       reportCopied: 'Redacted diagnostic report copied.',
       reportCopyFailed: 'Copy failed; select the report text manually.',
       probeCheckProfileConfig: 'Profile config',
@@ -368,6 +374,9 @@
       diagnosticsFailed: '診断に失敗しました',
       diagnosticsTitle: '診断結果',
       copyReport: '診断レポートをコピー',
+      saveReport: '診断レポートを保存',
+      reportSaved: '機密情報を除いた診断レポートのダウンロードを開始しました。',
+      reportSaveFailed: '診断レポートを保存できませんでした。',
       reportCopied: '機密情報を除いた診断レポートをコピーしました。',
       reportCopyFailed: 'コピーに失敗しました。レポートを手動で選択してください。',
       probeCheckProfileConfig: 'プロファイル設定',
@@ -501,6 +510,9 @@
       diagnosticsFailed: '진단 실패',
       diagnosticsTitle: '진단 결과',
       copyReport: '진단 보고서 복사',
+      saveReport: '진단 보고서 저장',
+      reportSaved: '민감 정보를 제거한 진단 보고서 다운로드를 시작했습니다.',
+      reportSaveFailed: '진단 보고서를 저장하지 못했습니다.',
       reportCopied: '민감 정보를 제거한 진단 보고서를 복사했습니다.',
       reportCopyFailed: '복사하지 못했습니다. 보고서를 직접 선택하세요.',
       probeCheckProfileConfig: '프로필 설정',
@@ -602,6 +614,7 @@
     $('probe-btn').textContent = t.probeEnvironment;
     $('diagnostics-btn').textContent = t.diagnosticsButton;
     $('copy-report-btn').textContent = t.copyReport;
+    $('save-report-btn').textContent = t.saveReport;
     fillProviderSelect($('cindy-provider').value || '');
     fillProfileSelect($('profile').value || 'cindy');
     fillSshProfileSelect($('ssh-profile').value || '');
@@ -1106,14 +1119,18 @@
         renderDiagnostics(res.diagnostics);
         $('copy-report-btn').hidden = !lastDiagnosticReport;
         $('copy-report-btn').textContent = t.copyReport;
+        $('save-report-btn').hidden = !lastDiagnosticReport;
+        $('save-report-btn').textContent = t.saveReport;
       } else {
         lastDiagnosticReport = '';
         $('copy-report-btn').hidden = true;
+        $('save-report-btn').hidden = true;
         renderDiagnostics({ ok: false, error: res.error || 'diagnostics-failed', checks: [] });
       }
     } catch (e) {
       lastDiagnosticReport = '';
       $('copy-report-btn').hidden = true;
+      $('save-report-btn').hidden = true;
       renderDiagnostics({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable', checks: [] });
     } finally {
       btn.disabled = false;
@@ -1139,6 +1156,32 @@
       setMessage(t.reportCopied, 'success');
     } catch (e) {
       setMessage(t.reportCopyFailed, 'error');
+    }
+  });
+
+  function diagnosticFilename() {
+    var d = new Date();
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    return 'hermes-harness-diagnostics-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate())
+      + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '.txt';
+  }
+
+  $('save-report-btn').addEventListener('click', function () {
+    if (!lastDiagnosticReport) return;
+    try {
+      var blob = new Blob([lastDiagnosticReport], { type: 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = diagnosticFilename();
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      setMessage(t.reportSaved, 'success');
+    } catch (e) {
+      setMessage(t.reportSaveFailed, 'error');
     }
   });
 

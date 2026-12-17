@@ -1,0 +1,72 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const report = require('../node/diagnostics-report.cjs');
+
+test('redacts bearer tokens, api keys, assignments, URL credentials and private keys', () => {
+  const input = [
+    'Authorization: Bearer abc.DEF-123=_',
+    'provider key sk-abcdef1234567890',
+    'api_key=topsecret-value token: "tok-value" password=hunter2',
+    'url https://alice:secretpass@example.test/v1',
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIBOgIBAAJBAK1234567890',
+    '-----END RSA PRIVATE KEY-----',
+  ].join('\n');
+  const out = report.redactSensitiveText(input);
+  assert.ok(!out.includes('abc.DEF-123=_'));
+  assert.ok(!out.includes('sk-abcdef1234567890'));
+  assert.ok(!out.includes('topsecret-value'));
+  assert.ok(!out.includes('tok-value'));
+  assert.ok(!out.includes('hunter2'));
+  assert.ok(!out.includes('secretpass'));
+  assert.ok(!out.includes('MIIBOgIBAAJBAK1234567890'));
+  assert.ok(out.includes('Authorization: [REDACTED]'));
+  assert.equal(report.redactSensitiveText('use Bearer standalone-token'), 'use Bearer [REDACTED]');
+  assert.ok(out.includes('https://[REDACTED]@example.test/v1'));
+  assert.ok(out.includes('[REDACTED PRIVATE KEY]'));
+  assert.equal(report.redactSensitiveText('plain status: ok'), 'plain status: ok');
+});
+
+test('sanitizes structured checks and builds a redacted diagnostics report', () => {
+  const check = report.sanitizeCheck({
+    id: 'sync', ok: false, value: 'https://user:pw@example.test/v1',
+    error: 'token=leak-me', message: 'Authorization: Bearer leak-me-too',
+  });
+  assert.ok(!JSON.stringify(check).includes('pw@'));
+  assert.ok(!JSON.stringify(check).includes('leak-me'));
+
+  const text = report.buildDiagnosticsReport(
+    { mode: 'ssh', profile: 'work', sshProfile: 'remote', syncScope: 'url+models' },
+    {
+      ok: false, generatedAt: '2026-12-17T00:00:00.000Z', pluginVersion: '1.9.1',
+      target: 'root@example.test', provider: { id: 'newapi', auto: true, autoSource: 'hermes-profile', hermesProvider: 'newapi' },
+      checks: [
+        { id: 'profiles', ok: true, value: ['default', 'work'], selected: 'work' },
+        { id: 'cindyProvider', ok: false, value: 'newapi', error: 'secret=hidden' },
+      ],
+      remoteWorkspace: { supported: false, reason: 'gateway parked' },
+      error: 'password=hidden-too',
+    },
+  );
+  assert.match(text, /^Hermes Harness diagnostics\n/);
+  assert.match(text, /generatedAt: 2026-12-17T00:00:00\.000Z/);
+  assert.match(text, /pluginVersion: 1\.9\.1/);
+  assert.match(text, /pluginVersion: 1\.9\.1/);
+  assert.match(text, /mode: ssh/);
+  assert.match(text, /profile: work/);
+  assert.match(text, /sshProfile: remote/);
+  assert.match(text, /provider: newapi auto=hermes-profile hermesProvider=newapi/);
+  assert.match(text, /- \[OK\] profiles: default, work \| selected=work/);
+  assert.match(text, /- \[FAIL\] cindyProvider: newapi \| error=secret=\[REDACTED\]/);
+  assert.match(text, /remoteWorkspace: not supported \(gateway parked\)/);
+  assert.match(text, /error: password=\[REDACTED\]/);
+  assert.ok(!text.includes('hidden'));
+  assert.ok(text.endsWith('\n'));
+});
+
+test('diagnostic filenames are timestamped txt files', () => {
+  const name = report.diagnosticFilename(new Date(2026, 11, 17, 5, 6, 7));
+  assert.equal(name, 'hermes-harness-diagnostics-20261217-050607.txt');
+});

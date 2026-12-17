@@ -14,6 +14,7 @@ const { catalogFromPayload, NON_CHAT } = require('./model-catalog.cjs');
 const { getScalar, setScalar, getMappingEntries, getMappingKeys, setMappingEntries } = require('./yaml-sync.cjs');
 const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
+const { redactSensitiveText, sanitizeCheck, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 
@@ -1161,14 +1162,6 @@ async function probeEnvironment(params, request) {
   return probeLocal(cfg);
 }
 
-function redactSensitiveText(text) {
-  return String(text == null ? '' : text)
-    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/\b(sk-[A-Za-z0-9_-]{6,})/g, '[REDACTED]')
-    .replace(/((?:api[_-]?key|token|secret|password|passwd|authorization)["'\s:=]+)([^\s"']+)/gi, '$1[REDACTED]')
-    .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@');
-}
-
 function pluginVersion() {
   try {
     const raw = fs.readFileSync(path.join(__dirname, '..', 'ghost.json'), 'utf8');
@@ -1187,42 +1180,6 @@ function diagnosticConfig(params) {
   return { ok: true, cfg: checked.config };
 }
 
-function formatCheckValue(check) {
-  if (!check) return '';
-  if (Array.isArray(check.value)) return check.value.join(', ');
-  if (check.value !== undefined && check.value !== null && check.value !== '') return String(check.value);
-  if (check.path) return String(check.path);
-  return '';
-}
-
-function buildDiagnosticReport(cfg, result) {
-  const lines = [
-    'Hermes Harness diagnostics',
-    'generatedAt: ' + result.generatedAt,
-    'pluginVersion: ' + result.pluginVersion,
-    'mode: ' + cfg.mode,
-    'target: ' + (result.target || ''),
-    'profile: ' + (cfg.profile || 'default'),
-    'sshProfile: ' + (cfg.sshProfile || 'default'),
-    'syncScope: ' + (cfg.syncScope || 'url'),
-    'overall: ' + (result.ok ? 'ok' : 'failed'),
-    'checks:',
-  ];
-  for (const check of result.checks || []) {
-    const parts = [];
-    const value = formatCheckValue(check);
-    if (value) parts.push(value);
-    if (check.selected && check.id === 'profiles') parts.push('selected=' + check.selected);
-    if (!check.ok && check.error) parts.push('error=' + check.error);
-    lines.push('- [' + (check.ok ? 'OK' : 'FAIL') + '] ' + check.id + (parts.length ? ': ' + parts.join(' | ') : ''));
-  }
-  if (result.remoteWorkspace) {
-    const rw = result.remoteWorkspace;
-    lines.push('remoteWorkspace: ' + (rw.supported ? 'supported' : 'not supported') + (rw.reason ? ' (' + rw.reason + ')' : ''));
-  }
-  if (!result.ok && result.error) lines.push('error: ' + result.error);
-  return redactSensitiveText(lines.join('\n') + '\n');
-}
 
 async function runDiagnostics(params, request) {
   const generatedAt = new Date().toISOString();
@@ -1232,7 +1189,7 @@ async function runDiagnostics(params, request) {
     const result = {
       ok: false, error: resolved.error, checks: [], generatedAt, pluginVersion: version,
     };
-    return Object.assign(result, { report: buildDiagnosticReport(readConfig(), result) });
+    return Object.assign(result, { report: buildDiagnosticsReport(readConfig(), result) });
   }
   const cfg = resolved.cfg;
   let probe;
@@ -1306,18 +1263,25 @@ async function runDiagnostics(params, request) {
 
   checks.push({ id: 'mcp', ok: true, value: 'dedupe + max 16 session MCP servers' });
 
-  const ok = checks.every((c) => c.ok);
+  const safeChecks = checks.map(sanitizeCheck);
+  const ok = safeChecks.every((c) => c.ok);
   const result = {
     ok,
     mode: cfg.mode,
     target,
     generatedAt,
     pluginVersion: version,
-    checks,
+    provider: {
+      id: providerId,
+      auto: !!resolvedProvider.auto,
+      autoSource: resolvedProvider.autoSource || '',
+      hermesProvider: resolvedProvider.hermesProvider || '',
+    },
+    checks: safeChecks,
     remoteWorkspace: probe.remoteWorkspace,
-    error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
+    error: ok ? undefined : redactSensitiveText((safeChecks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
   };
-  result.report = buildDiagnosticReport(cfg, result);
+  result.report = buildDiagnosticsReport(cfg, result);
   return result;
 }
 
