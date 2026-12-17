@@ -432,21 +432,22 @@ test('logic page relays settings requests and publishes harness state', async ()
   assert.equal(preview.preview.scope, 'url+models');
   assert.equal(preview.preview.changes[0].kind, 'baseUrl');
 
-  await channel.onmessage({ data: { type: 'sync-preview', reqId: 'preview-auto', providerId: '', syncScope: 'url' } });
+  await channel.onmessage({ data: { type: 'sync-preview', reqId: 'preview-auto', providerId: '', profile: 'work', syncScope: 'url' } });
   const autoPreview = posted.find((m) => m.reqId === 'preview-auto');
   assert.equal(autoPreview.ok, true);
-  assert.ok(calls.some((c) => c.method === 'syncPreview' && c.params && c.params.providerId === '' && c.params.syncScope === 'url'));
+  assert.ok(calls.some((c) => c.method === 'syncPreview' && c.params && c.params.providerId === '' && c.params.profile === 'work' && c.params.syncScope === 'url'));
 
   await channel.onmessage({ data: { type: 'profile-list', reqId: 'profiles-1' } });
   const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
   assert.equal(profilesRes.ok, true);
   assert.equal(profilesRes.result.profiles[1].id, 'work');
 
-  await channel.onmessage({ data: { type: 'provider-list', reqId: 'providers-1' } });
+  await channel.onmessage({ data: { type: 'provider-list', reqId: 'providers-1', profile: 'work' } });
   const providersRes = posted.find((m) => m.reqId === 'providers-1');
   assert.equal(providersRes.ok, true);
   assert.equal(providersRes.result.providers.length, 2);
   assert.equal(providersRes.result.providers[0].id, 'newapi');
+  assert.ok(calls.some((c) => c.method === 'listCindyProviders' && c.params && c.params.profile === 'work'));
 
   await channel.onmessage({ data: { type: 'env-probe', reqId: 'probe-1', config: { mode: 'local' } } });
   const probeRes = posted.find((m) => m.reqId === 'probe-1');
@@ -2214,6 +2215,57 @@ test('worker auto-matches Cindy provider from Hermes profile provider and falls 
     assert.equal(overrideAuto.result.auto, true);
     assert.equal(overrideAuto.result.providerId, 'cc-local');
     assert.equal(overrideAuto.result.autoSource, 'configured');
+  } finally {
+    worker.stop();
+  }
+});
+
+
+test('worker profile override updates provider auto-match and preview for unsaved profile', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const workDir = path.join(home, '.hermes', 'profiles', 'work');
+  const otherDir = path.join(home, '.hermes', 'profiles', 'other');
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(otherDir, { recursive: true });
+  fs.writeFileSync(path.join(workDir, 'config.yaml'), 'model:\n  provider: cc-local\nproviders:\n  cc-local:\n    base_url: http://old-cc/v1\n');
+  fs.writeFileSync(path.join(otherDir, 'config.yaml'), 'model:\n  provider: newapi\nproviders:\n  newapi:\n    base_url: http://old-newapi/v1\n');
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL, sort_order integer DEFAULT 0 NOT NULL)');
+  const insert = db.prepare('INSERT INTO custom_providers (id,name,runtimes,sort_order) VALUES (?,?,?,?)');
+  insert.run('newapi', 'Locl-API', JSON.stringify({ pi: { baseUrl: 'http://newapi/v1', models: [{ id: 'm1' }] } }), 0);
+  insert.run('cc-local', 'CC Local', JSON.stringify({ 'claude-code': { baseUrl: 'http://cc-local/v1', models: [{ id: 'm2' }] } }), 1);
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: '', cindyProviderId: '', syncScope: 'url' });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const savedProfile = await worker.call('listCindyProviders', {});
+    assert.equal(savedProfile.result.autoProviderId, 'cc-local');
+    assert.equal(savedProfile.result.hermesProvider, 'cc-local');
+
+    const otherProfile = await worker.call('listCindyProviders', { profile: 'other' });
+    assert.equal(otherProfile.result.autoProviderId, 'newapi');
+    assert.equal(otherProfile.result.autoSource, 'hermes-profile');
+    assert.equal(otherProfile.result.hermesProvider, 'newapi');
+
+    const preview = await worker.call('syncPreview', { profile: 'other', providerId: '', syncScope: 'url' });
+    assert.equal(preview.result.ok, true);
+    assert.equal(preview.result.providerId, 'newapi');
+    assert.equal(preview.result.auto, true);
+    assert.equal(preview.result.autoSource, 'hermes-profile');
+    assert.ok(preview.result.changes.some((c) => c.kind === 'baseUrl' && c.path === 'providers.newapi.base_url' && c.to === 'http://newapi/v1'));
+
+    const invalidList = await worker.call('listCindyProviders', { profile: 'bad name' });
+    assert.equal(invalidList.result.ok, false);
+    assert.equal(invalidList.result.error, 'invalid-profile');
+    const invalidPreview = await worker.call('syncPreview', { profile: 'bad name', providerId: '', syncScope: 'url' });
+    assert.equal(invalidPreview.result.ok, false);
+    assert.equal(invalidPreview.result.error, 'invalid-profile');
   } finally {
     worker.stop();
   }

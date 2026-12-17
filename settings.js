@@ -772,12 +772,13 @@
     }
   }
 
-  async function loadProviders(selected) {
+  async function loadProviders(selected, profileSelected) {
     var current = selected !== undefined ? selected : ($('cindy-provider').value || '');
     current = (current === undefined || current === null) ? '' : String(current);
+    var profile = profileSelected !== undefined ? String(profileSelected || '') : ($('profile').value.trim() || 'cindy');
     localProviderLoadError = '';
     try {
-      var res = await request('provider-list', {}, 8000);
+      var res = await request('provider-list', { profile: profile }, 8000);
       if (res.ok && res.result && res.result.ok && Array.isArray(res.result.providers)) {
         localProviderCache = res.result.providers;
         localProviderAuto = {
@@ -1002,6 +1003,9 @@
 
   $('mode').addEventListener('change', updateModeFields);
   $('base-url').addEventListener('input', updateInsecureWarning);
+  $('profile').addEventListener('change', function () {
+    loadProviders($('cindy-provider').value || '', $('profile').value.trim());
+  });
 
   $('save').addEventListener('click', async function () {
     var btn = $('save');
@@ -1065,7 +1069,7 @@
       if (res.ok) {
         showPublish(res.publish);
         loadProfiles($('profile').value || 'cindy');
-        loadProviders($('cindy-provider').value || '');
+        loadProviders($('cindy-provider').value || '', $('profile').value.trim());
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -1170,6 +1174,7 @@
     try {
       var res = await request('sync-preview', {
         providerId: $('cindy-provider').value.trim(),
+        profile: $('profile').value.trim(),
         syncScope: $('sync-scope').value || 'url',
       }, 15000);
       if (res.ok) renderPreview(res.preview);
@@ -1190,7 +1195,7 @@
       if (res.ok) {
         fillForm(res.config || {});
         loadProfiles((res.config && res.config.profile) || 'cindy');
-        loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '');
+        loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '', (res.config && res.config.profile) || 'cindy');
         setMessage('');
         request('status-refresh', {}, 15000).then(function (r) {
           if (r.ok) showPublish(r.publish);

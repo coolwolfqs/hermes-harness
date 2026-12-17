@@ -246,7 +246,9 @@ if (channel) {
         return;
       }
       if (msg.type === 'provider-list') {
-        const r = await cindy.node.request({ method: 'listCindyProviders', params: {} });
+        const params = {};
+        if (typeof msg.profile === 'string') params.profile = msg.profile.trim();
+        const r = await cindy.node.request({ method: 'listCindyProviders', params });
         channel.postMessage(r.ok
           ? { type: 'provider-list-result', reqId: msg.reqId, ok: true, result: r.result }
           : { type: 'provider-list-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
@@ -276,6 +278,7 @@ if (channel) {
       if (msg.type === 'sync-preview') {
         const params = {};
         if (typeof msg.providerId === 'string') params.providerId = msg.providerId.trim();
+        if (typeof msg.profile === 'string') params.profile = msg.profile.trim();
         if (typeof msg.syncScope === 'string' && msg.syncScope.trim()) params.syncScope = msg.syncScope.trim();
         const r = await cindy.node.request({ method: 'syncPreview', params });
         if (!r.ok) {

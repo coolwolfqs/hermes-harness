@@ -806,8 +806,18 @@ function planForOutput(plan) {
   };
 }
 
+function applyProfileOverride(cfg, params) {
+  if (!params || typeof params.profile !== 'string' || !params.profile.trim()) return { ok: true, cfg };
+  const profile = params.profile.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile)) return { ok: false, error: 'invalid-profile' };
+  const next = Object.assign({}, cfg, { profile });
+  return { ok: true, cfg: next };
+}
+
 async function syncPreview(params) {
-  const cfg = readConfig();
+  const configOverride = applyProfileOverride(readConfig(), params);
+  if (!configOverride.ok) return { ok: false, error: configOverride.error };
+  const cfg = configOverride.cfg;
   const override = params && typeof params.providerId === 'string' ? params.providerId : undefined;
   const resolved = resolveEffectiveProvider(override, cfg);
   if (!resolved.ok) {
@@ -1337,7 +1347,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'listCindyProviders') {
     try {
-      reply({ jsonrpc: '2.0', id, result: listCindyProviders() });
+      const configOverride = applyProfileOverride(readConfig(), params);
+      if (!configOverride.ok) {
+        reply({ jsonrpc: '2.0', id, result: { ok: false, error: configOverride.error } });
+        return;
+      }
+      reply({ jsonrpc: '2.0', id, result: listCindyProviders(configOverride.cfg) });
     } catch (e) {
       reply({ jsonrpc: '2.0', id, result: { ok: false, error: 'cindy-provider-read-failed', message: String((e && e.message) || e).slice(0, 200) } });
     }
