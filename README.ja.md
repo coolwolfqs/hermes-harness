@@ -11,7 +11,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 3. 実行モードを選んで保存します。
    - **ローカル**: このコンピューターで `hermes -p <profile> acp` を実行します。ファイル操作やコマンドは実際のプロジェクトディレクトリに作用します。`profile` を `default` にすると `-p` を付けず Hermes のデフォルトプロファイルを使用します。
    - **SSH**: `ssh user@host` で設定ノード上の `hermes acp` を実行します。ポート、秘密鍵、ProxyJump、リモートの `hermes` パス、ホワイトリスト済みの追加 SSH オプションに対応します。セッション作業ディレクトリは設定したリモートディレクトリに書き換えられ、空欄の場合は SSH でリモートの `$HOME` を取得して使用します。Cindy の MCP サーバーはノードからローカル stdio ツールに届かないため省略されます。
-   - **HTTP API**: `baseUrl` + API Token で Hermes API Server に接続します（例: `https://m.7mars.com`。LAN では `http://10.1.1.55:8642` も使えますが、設定ページで平文 HTTP のリスク確認が必要です）。ACP エントリは `session/new`、`session/prompt`、ツールイベント、`session/request_permission` を `/api/sessions`、`/chat/stream`、`/v1/runs/{id}/approval` に変換します。モデル選択と推論レベルは `/api/model/options` から取得し、テキストとインライン画像のプロンプトに対応します。Token は Cindy のシークレット保管庫 `hermes_api_token` に保存され、プラグイン Node worker のメモリ内だけで保持されます。設定ファイルや ACP エントリには渡されず、worker のローカルループバックブリッジ経由でサーバーにアクセスします。
+   - **HTTP API**: `baseUrl` + API Token で Hermes API Server に接続します（例: `https://m.7mars.com`。LAN では `http://10.1.1.55:8642` も使えますが、設定ページで平文 HTTP のリスク確認が必要です）。ACP エントリは `session/new`、`session/load`、`session/resume`、`session/fork`、`session/prompt`、ツールイベント、`session/request_permission` を `/api/sessions`、`/api/sessions/{id}/fork`、`/chat/stream`、`/v1/runs/{id}/approval` に変換します。フォークした HTTP セッションは元セッションのモデルと推論レベルを引き継ぎます。モデル選択と推論レベルは `/api/model/options` から取得し、テキストとインライン画像のプロンプトに対応します。Token は Cindy のシークレット保管庫 `hermes_api_token` に保存され、プラグイン Node worker のメモリ内だけで保持されます。設定ファイルや ACP エントリには渡されず、worker のローカルループバックブリッジ経由でサーバーにアクセスします。
 
 ## 設定
 
@@ -47,13 +47,13 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 リモートタスクではエントリが `--cindy-remote-workspace` を受け取ります:
 
-- **ローカルモード**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` にローカルの使い捨てプロファイルを作成して起動します。
+- **ローカルモード**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` にローカルの使い捨てプロファイルを作成して起動します。一時設定には `gateway.standalone: true` も強制し、named プロファイルがホスト gateway の multiplex 一覧に依存せず独自の短命 gateway を起動します。
 - **SSH モード**: 先に SSH 経由でリモートノードの `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` に使い捨てプロファイルを作成し、`HERMES_HOME` をそのプロファイル、`cwd` を空のサンドボックスディレクトリにしてリモート Hermes を起動します。一時設定には `gateway.standalone: true` を強制し、一時 named profile がリモート既定 gateway の multiplex 一覧に依存せず、独自の短命 gateway を起動できるようにします。これにより単一プロファイルの gateway が `profile_parked (only one profile exists (nothing to multiplex))` で拒否する問題を、Hermes ソース・既定プロファイル・systemd gateway 設定を変更せずに回避します。
 
 両モード共通の隔離ルール:
 
 - `platform_toolsets.acp` を `[]` に強制し、個人の `plugins` / `mcp_servers` / `hooks` 設定を削除し、空のサンドボックスディレクトリで実行します。
-- Cindy が `session/new` で渡す HTTP MCP サーバー（例 `cindy_exec`、`cindy_helper`）のみ利用可能で、非 MCP ツール呼び出しはブロックしてタスクをフェイルクローズします。
+- Cindy が `session/new` または `session/fork` で渡す HTTP MCP サーバー（例 `cindy_exec`、`cindy_helper`）のみ利用可能で、非 MCP ツール呼び出しはブロックしてタスクをフェイルクローズします。
 - `.env` / 認証情報 / モデルキャッシュを元プロファイルからシンボリックリンクで共有し、終了時に一時プロファイルと bootstrap 記録を削除します。
 - ゲスト共有（`--cindy-guest-workspace`）と HTTP API モードのリモート呼び出しは引き続き非対応で、フェイルクローズで終了します。
 

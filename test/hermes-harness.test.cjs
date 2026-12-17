@@ -590,6 +590,11 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
         res.end(JSON.stringify({ object: 'hermes.session', session: { id: 'remote-s1' } }));
         return;
       }
+      if (req.url === '/api/sessions/remote-s1/fork' && req.method === 'POST') {
+        res.writeHead(201, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.session', session: { id: 'remote-fork' } }));
+        return;
+      }
       if (req.url === '/api/sessions/remote-s1/chat/stream' && req.method === 'POST') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
         res.write('event: run.started\ndata: {"event":"run.started","run_id":"run1","session_id":"remote-s1"}\n\n');
@@ -734,6 +739,7 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     const init = await rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'test', version: '1' } });
     assert.equal(init.result.agentCapabilities.loadSession, true);
     assert.equal(init.result.agentCapabilities.promptCapabilities.image, true);
+    assert.deepEqual(init.result.agentCapabilities.sessionCapabilities, { fork: {}, resume: {} });
     const created = await rpc('session/new', { cwd: '/tmp', mcpServers: [] });
     assert.equal(created.result.sessionId, 'remote-s1');
     const modelOption = created.result.configOptions.find((o) => o.id === 'model');
@@ -753,6 +759,10 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     await rpc('session/set_config_option', {
       sessionId: 'remote-s1', configId: 'reasoning_effort', value: 'high',
     });
+    const forked = await rpc('session/fork', { sessionId: 'remote-s1', cwd: '/tmp', mcpServers: [] });
+    assert.equal(forked.result.sessionId, 'remote-fork');
+    assert.equal(forked.result.configOptions.find((o) => o.id === 'model').currentValue, encodeModelId('newapi', 'kimi-k3'));
+    assert.equal(forked.result.configOptions.find((o) => o.id === 'reasoning_effort').currentValue, 'high');
     const prompt = await rpc('session/prompt', {
       sessionId: 'remote-s1',
       prompt: [
@@ -783,6 +793,9 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.equal(JSON.parse(approvalPost.body).choice, 'once');
     assert.equal(JSON.parse(approvalPost.body).request_id, 'req1');
     assert.ok(remoteLog.some((r) => r.url === '/api/sessions' && JSON.parse(r.body).source === 'cindy'));
+    const forkPost = remoteLog.find((r) => r.url === '/api/sessions/remote-s1/fork');
+    assert.ok(forkPost);
+    assert.equal(forkPost.auth, 'Bearer remote-secret');
     const chatPost = remoteLog.find((r) => r.url === '/api/sessions/remote-s1/chat/stream');
     assert.ok(chatPost);
     const chatBody = JSON.parse(chatPost.body);
@@ -867,6 +880,10 @@ test('remote workspace config patch and sandbox preparation', () => {
   assert.match(patched, /^platform_toolsets:\n  acp: \[\]/m);
   assert.doesNotMatch(patched, /hermes-cli/);
   assert.doesNotMatch(patched, /^plugins:/m);
+  assert.match(patched, /gateway:\n  standalone: true/);
+  const withStandalone = remote.patchConfigForRemoteWorkspace('model:\n  default: demo\ngateway:\n  standalone: false\n  other: true\n');
+  assert.match(withStandalone, /gateway:\n  standalone: true\n  other: true/);
+  assert.doesNotMatch(withStandalone, /standalone: false/);
 
   const dir = tempDir();
   const homeDir = path.join(dir, 'home');
@@ -917,6 +934,7 @@ test('hermes-acp remote workspace uses isolated profile, empty cwd and keeps Cin
     const servers = Array.from({ length: 17 }, (_, i) => ({ name: 'cindy_' + i, type: 'http', url: 'http://127.0.0.1/' + i }));
     const created = await entry.send({ method: 'session/new', params: { cwd: '/remote/project/path', mcpServers: servers } });
     assert.equal(created.result.sessionId, 's1');
+    await entry.send({ method: 'session/fork', params: { sessionId: 's1', cwd: '/other/path', mcpServers: servers.slice(0, 2) } });
 
     const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
     const argvLine = lines.find((l) => l.startsWith('ARGV '));
@@ -931,6 +949,11 @@ test('hermes-acp remote workspace uses isolated profile, empty cwd and keeps Cin
     const sessionMsg = JSON.parse(sessionLine.slice(3));
     assert.equal(sessionMsg.params.cwd, path.join(scratchHome, 'cwd'));
     assert.equal(sessionMsg.params.mcpServers.length, 16);
+    const forkLine = lines.find((l) => l.startsWith('IN ') && l.includes('"session/fork"'));
+    assert.ok(forkLine, 'session/fork was not forwarded');
+    const forkMsg = JSON.parse(forkLine.slice(3));
+    assert.equal(forkMsg.params.cwd, path.join(scratchHome, 'cwd'));
+    assert.equal(forkMsg.params.mcpServers.length, 2);
   } finally {
     entry.child.stdin.end();
     entry.child.kill();

@@ -11,7 +11,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 3. 실행 모드를 선택하고 저장합니다.
    - **로컬**: 이 컴퓨터에서 `hermes -p <profile> acp`를 실행합니다. 파일 작업과 명령은 실제 프로젝트 디렉터리에 적용됩니다. `profile`을 `default`로 설정하면 `-p` 없이 Hermes 기본 프로필을 사용합니다.
    - **SSH**: `ssh user@host`로 설정한 노드에서 `hermes acp`를 실행합니다. 포트, 개인 키, ProxyJump, 원격 `hermes` 경로, 허용 목록의 추가 SSH 옵션을 지원합니다. 세션 작업 디렉터리는 설정한 원격 디렉터리로 바뀌며, 비워 두면 SSH로 원격 `$HOME`을 조회해 사용합니다. Cindy MCP 서버는 노드에서 로컬 stdio 도구에 접근할 수 없으므로 생략됩니다.
-   - **HTTP API**: `baseUrl` + API Token으로 Hermes API Server에 연결합니다(예: `https://m.7mars.com`; LAN에서는 `http://10.1.1.55:8642`도 가능하지만 설정 페이지에서 평문 HTTP 위험 확인이 필요합니다). ACP 진입점은 `session/new`, `session/prompt`, 도구 이벤트, `session/request_permission`을 `/api/sessions`, `/chat/stream`, `/v1/runs/{id}/approval`로 변환합니다. 모델 선택과 추론 수준은 `/api/model/options`에서 가져오며 텍스트와 인라인 이미지 프롬프트를 지원합니다. Token은 Cindy 보안 저장소 `hermes_api_token`에 저장되고 플러그인 Node worker 메모리에만 보관됩니다. 설정 파일과 ACP 진입점에는 전달되지 않으며, worker의 로컬 루프백 브리지를 통해 서버에 접근합니다.
+   - **HTTP API**: `baseUrl` + API Token으로 Hermes API Server에 연결합니다(예: `https://m.7mars.com`; LAN에서는 `http://10.1.1.55:8642`도 가능하지만 설정 페이지에서 평문 HTTP 위험 확인이 필요합니다). ACP 진입점은 `session/new`, `session/load`, `session/resume`, `session/fork`, `session/prompt`, 도구 이벤트, `session/request_permission`을 `/api/sessions`, `/api/sessions/{id}/fork`, `/chat/stream`, `/v1/runs/{id}/approval`로 변환합니다. 분기된 HTTP 세션은 원본 세션의 모델과 추론 수준을 상속합니다. 모델 선택과 추론 수준은 `/api/model/options`에서 가져오며 텍스트와 인라인 이미지 프롬프트를 지원합니다. Token은 Cindy 보안 저장소 `hermes_api_token`에 저장되고 플러그인 Node worker 메모리에만 보관됩니다. 설정 파일과 ACP 진입점에는 전달되지 않으며, worker의 로컬 루프백 브리지를 통해 서버에 접근합니다.
 
 ## 설정
 
@@ -47,13 +47,13 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 원격 작업에서는 진입점이 `--cindy-remote-workspace`를 받습니다:
 
-- **로컬 모드**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래에 로컬 일회용 프로필을 만들고 Hermes를 시작합니다.
+- **로컬 모드**: `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래에 로컬 일회용 프로필을 만들고 Hermes를 시작합니다. 임시 설정에도 `gateway.standalone: true`를 강제하여 named 프로필이 호스트 gateway의 multiplex 목록에 의존하지 않고 자체 단명 gateway를 시작하도록 합니다.
 - **SSH 모드**: 먼저 SSH로 원격 노드의 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 아래에 일회용 프로필을 만들고, `HERMES_HOME`을 해당 프로필로, `cwd`를 빈 샌드박스 디렉터리로 지정해 원격 Hermes를 시작합니다. 임시 설정에는 `gateway.standalone: true`를 강제로 기록해 임시 named profile이 원격 기본 gateway의 multiplex 목록에 의존하지 않고 자체 단명 gateway를 시작하도록 합니다. 이렇게 하면 단일 프로필 gateway가 `profile_parked (only one profile exists (nothing to multiplex))`로 거부하는 문제를 Hermes 소스, 기본 프로필, systemd gateway 설정을 변경하지 않고 해결합니다.
 
 두 모드 공통 격리 규칙:
 
 - `platform_toolsets.acp`를 `[]`로 강제하고 개인 `plugins` / `mcp_servers` / `hooks` 설정을 제거하며 빈 샌드박스 디렉터리에서 실행합니다.
-- Cindy가 `session/new`로 전달하는 HTTP MCP 서버(예: `cindy_exec`, `cindy_helper`)만 사용 가능하며 비 MCP 도구 호출은 차단하고 작업을 페일 클로즈합니다.
+- Cindy가 `session/new` 또는 `session/fork`로 전달하는 HTTP MCP 서버(예: `cindy_exec`, `cindy_helper`)만 사용 가능하며 비 MCP 도구 호출은 차단하고 작업을 페일 클로즈합니다.
 - `.env` / 인증 자격 증명 / 모델 캐시를 원본 프로필에서 심볼릭 링크로 공유하고 종료 시 임시 프로필과 bootstrap 기록을 삭제합니다.
 - 게스트 공유(`--cindy-guest-workspace`)와 HTTP API 모드의 원격 호출은 계속 지원하지 않으며 페일 클로즈로 종료합니다.
 

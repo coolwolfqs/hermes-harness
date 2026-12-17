@@ -197,7 +197,7 @@ async function startStdioBridge(cfg, remoteWorkspaceMode) {
 
   console.error('hermes-harness: mode=' + mode + (remoteWorkspaceMode ? ' remote-workspace' : '') + (mode === 'ssh' ? ' host=' + cfg.sshHost : ' profile=' + cfg.profile));
   // The Mac project path does not exist on the node: map session cwd to a node directory.
-  const METHODS = new Set(['session/new', 'session/load', 'session/resume']);
+  const METHODS = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
   const allowedRemotePrefixes = new Set();
 
   function updateAllowedRemoteMcp(servers) {

@@ -53,7 +53,41 @@ function patchConfigForRemoteWorkspace(text) {
     out.push('platform_toolsets:');
     out.push('  acp: []');
   }
+  ensureStandaloneGateway(out);
   return out.join('\n') + (/\n$/.test(text) || !text ? '\n' : '');
+}
+
+function ensureStandaloneGateway(lines) {
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^gateway:\s*(?:#.*)?$/.test(lines[i]) || /^gateway:\s*\{/.test(lines[i])) { start = i; break; }
+  }
+  if (start < 0) {
+    if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
+    lines.push('gateway:');
+    lines.push('  standalone: true');
+    return;
+  }
+  if (/^gateway:\s*\{/.test(lines[start])) lines[start] = 'gateway:';
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end];
+    if (line.trim() === '' || /^\s/.test(line) || line.trim().startsWith('#')) { end += 1; continue; }
+    break;
+  }
+  for (let i = start + 1; i < end; i++) {
+    const m = /^(\s+)standalone\s*:/.exec(lines[i]);
+    if (m) {
+      lines[i] = m[1] + 'standalone: true';
+      return;
+    }
+  }
+  let indent = '  ';
+  for (let i = start + 1; i < end; i++) {
+    const m = /^(\s+)\S/.exec(lines[i]);
+    if (m) { indent = m[1]; break; }
+  }
+  lines.splice(start + 1, 0, indent + 'standalone: true');
 }
 
 function prepareRemoteWorkspace(options) {

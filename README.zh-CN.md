@@ -11,7 +11,7 @@
 3. 选择运行模式并保存：
    - **本机**：运行 `hermes -p <profile> acp`，任务的文件读写和命令都作用在本机真实项目目录。
    - **SSH**：通过 `ssh user@host` 在远程节点运行 `hermes acp`，支持端口、私钥、ProxyJump、远端 `hermes` 命令路径和白名单额外参数。会话工作目录会改写成配置的远程目录；未配置时先通过 SSH 查询远端 `$HOME` 并作为默认目录。不传 Cindy 的 MCP 服务（本机工具在节点上不可达）。
-   - **HTTP API**：用 `baseUrl` + API Token 连接 Hermes API Server（例如 `https://m.7mars.com`；局域网地址如 `http://10.1.1.55:8642` 也可用，但必须在设置页显式勾选明文 HTTP 风险确认）。ACP 入口把 `session/new`、`session/prompt`、工具事件和 `session/request_permission` 转换到 Hermes HTTP API（`/api/sessions`、`/chat/stream`、`/v1/runs/{id}/approval`）。模型列表与推理档位来自远端 `/api/model/options`，支持会话内切换模型/档位和文本+内联图片提示。Token 保存在 Cindy 保险库的 `hermes_api_token`，只存在于插件 Node worker 内存中，不写入设置文件，ACP 入口也拿不到；入口通过 worker 的本机回环桥接访问远端。
+   - **HTTP API**：用 `baseUrl` + API Token 连接 Hermes API Server（例如 `https://m.7mars.com`；局域网地址如 `http://10.1.1.55:8642` 也可用，但必须在设置页显式勾选明文 HTTP 风险确认）。ACP 入口把 `session/new`、`session/load`、`session/resume`、`session/fork`、`session/prompt`、工具事件和 `session/request_permission` 转换到 Hermes HTTP API（`/api/sessions`、`/api/sessions/{id}/fork`、`/chat/stream`、`/v1/runs/{id}/approval`）；HTTP 分支会话会继承源会话的模型与推理档位。模型列表与推理档位来自远端 `/api/model/options`，支持会话内切换模型/档位和文本+内联图片提示。Token 保存在 Cindy 保险库的 `hermes_api_token`，只存在于插件 Node worker 内存中，不写入设置文件，ACP 入口也拿不到；入口通过 worker 的本机回环桥接访问远端。
 
 ## 设置项
 
@@ -47,13 +47,13 @@
 
 远程任务启动时入口收到 `--cindy-remote-workspace` 参数：
 
-- **本机模式**：在 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 下创建本地临时 profile 并启动 Hermes。
+- **本机模式**：在 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 下创建本地临时 profile 并启动 Hermes；临时配置同样强制写入 `gateway.standalone: true`，让 named profile 启动自己的短生命周期 gateway，不依赖宿主 gateway 的 multiplex 列表。
 - **SSH 模式**：先通过 SSH 在远端节点 `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` 创建临时 profile，再以 `HERMES_HOME` 指向该 profile、`cwd` 指向其空沙箱目录的方式启动远端 Hermes。远端临时配置会强制写入 `gateway.standalone: true`，让临时 named profile 启动自己的短生命周期 gateway，而不是依赖远端默认 gateway 的 multiplex 列表。这样可避免单 profile 远端 gateway 以 `profile_parked (only one profile exists (nothing to multiplex))` 拒绝临时 named profile，同时不修改 Hermes 源码、远端默认 profile 或 systemd gateway 配置。
 
 两种模式的隔离规则一致：
 
 - 强制把 `platform_toolsets.acp` 置空，移除个人 `plugins` / `mcp_servers` / `hooks` 配置，在空沙箱目录中运行。
-- 只允许会话 `session/new` 传入的 Cindy HTTP MCP 工具（如 `cindy_exec`、`cindy_helper`）；发现非 MCP 工具调用会立即阻断并让任务失败关闭。
+- 只允许会话 `session/new` 或 `session/fork` 传入的 Cindy HTTP MCP 工具（如 `cindy_exec`、`cindy_helper`）；发现非 MCP 工具调用会立即阻断并让任务失败关闭。
 - 通过符号链接复用源 profile 的 `.env`、认证凭据和模型缓存；退出时清理临时 profile 及其 bootstrap 记录。
 - 跨账号分享（`--cindy-guest-workspace`）以及 HTTP API 模式下的远程调用仍不支持，会直接拒绝启动。
 

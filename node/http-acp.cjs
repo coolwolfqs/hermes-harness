@@ -624,6 +624,10 @@ function start() {
           agentCapabilities: {
             loadSession: true,
             promptCapabilities: { image: true },
+            sessionCapabilities: {
+              fork: {},
+              resume: {},
+            },
           },
           authMethods: [],
           agentInfo: { name: 'hermes-agent-http', version: '1.0.0' },
@@ -644,6 +648,28 @@ function start() {
         const catalog = await loadCatalog();
         if (!state.modelId) state.modelId = catalog.currentId || '';
         return { sessionId, configOptions: modeConfigOptions(state, catalog) };
+      }
+      case 'session/fork': {
+        const sourceId = params && params.sessionId;
+        if (!sourceId || typeof sourceId !== 'string') throw Object.assign(new Error('Missing sessionId'), { code: -32602 });
+        const res = await bridgeFetch('/api/sessions/' + encodeURIComponent(sourceId) + '/fork', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({}),
+        }, { timeoutMs: 20000 });
+        if (!res.ok) throw await responseError(res);
+        const data = await res.json().catch(() => ({}));
+        const forkId = (data && data.session && data.session.id) || (data && (data.session_id || data.id));
+        if (!forkId || typeof forkId !== 'string') throw new Error('Hermes HTTP API did not return a forked session id');
+        const sourceState = sessions.get(sourceId);
+        const state = getSession(forkId);
+        if (sourceState) {
+          state.modelId = sourceState.modelId || '';
+          state.reasoningEffort = sourceState.reasoningEffort || 'default';
+        }
+        const catalog = await loadCatalog();
+        if (!state.modelId) state.modelId = catalog.currentId || '';
+        return { sessionId: forkId, configOptions: modeConfigOptions(state, catalog) };
       }
       case 'session/set_mode': {
         return {};

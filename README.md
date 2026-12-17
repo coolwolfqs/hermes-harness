@@ -11,7 +11,7 @@ Run Hermes Agent as a Cindy execution engine (ACP). The plugin can run Hermes on
 3. Choose the run mode and save:
    - **Local**: runs `hermes -p <profile> acp` on this computer; task files and commands therefore touch the real project directory.
    - **SSH**: runs `hermes acp` on the configured node through `ssh user@host`, with optional port, identity file, ProxyJump, remote `hermes` command path and whitelisted extra SSH options. The session working directory is rewritten to the configured remote directory; when empty, the plugin first resolves the remote `$HOME` over SSH and uses it. Cindy MCP servers are omitted because the node cannot reach local stdio tools.
-   - **HTTP API**: connects to a Hermes API Server by `baseUrl` + API Token (for example `https://m.7mars.com`; a LAN address such as `http://10.1.1.55:8642` also works but requires an explicit plaintext-HTTP risk confirmation in the settings page). The ACP entry translates `session/new`, `session/prompt`, tool events and `session/request_permission` to Hermes HTTP API endpoints (`/api/sessions`, `/chat/stream`, `/v1/runs/{id}/approval`). Model choices and reasoning effort come from `/api/model/options`; text + inline image prompts are supported. The token is stored in Cindy's secret vault under `hermes_api_token` and held only by the plugin Node worker's memory; settings files and the ACP entry never see it. The entry reaches the remote server through a local loopback bridge in the worker.
+   - **HTTP API**: connects to a Hermes API Server by `baseUrl` + API Token (for example `https://m.7mars.com`; a LAN address such as `http://10.1.1.55:8642` also works but requires an explicit plaintext-HTTP risk confirmation in the settings page). The ACP entry translates `session/new`, `session/load`, `session/resume`, `session/fork`, `session/prompt`, tool events and `session/request_permission` to Hermes HTTP API endpoints (`/api/sessions`, `/api/sessions/{id}/fork`, `/chat/stream`, `/v1/runs/{id}/approval`); forked HTTP sessions inherit the source session's model and reasoning effort. Model choices and reasoning effort come from `/api/model/options`; text + inline image prompts are supported. The token is stored in Cindy's secret vault under `hermes_api_token` and held only by the plugin Node worker's memory; settings files and the ACP entry never see it. The entry reaches the remote server through a local loopback bridge in the worker.
 
 ## Settings
 
@@ -47,13 +47,13 @@ When the plugin runs in local or SSH Hermes mode it advertises `remoteWorkspace:
 
 For a remote task the entry receives `--cindy-remote-workspace`:
 
-- **Local mode**: launches Hermes with a throwaway local profile under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*`.
+- **Local mode**: launches Hermes with a throwaway local profile under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*`; its temporary config also forces `gateway.standalone: true` so the named profile runs its own short-lived gateway without relying on the host gateway's multiplex list.
 - **SSH mode**: prepares a throwaway profile on the remote node under `${HERMES_HOME:-~/.hermes}/profiles/cindy-remote-*` over SSH, then launches remote Hermes with `HERMES_HOME` pointing to that profile and cwd set to its empty sandbox directory. The remote profile config additionally forces `gateway.standalone: true`, so the temporary named profile starts its own short-lived gateway instead of relying on the remote default gateway's multiplex list. This avoids the single-profile gateway refusing a named profile with `profile_parked (only one profile exists (nothing to multiplex))` without modifying Hermes source, the default remote profile or the systemd gateway configuration.
 
 Isolation rules in both modes:
 
 - `platform_toolsets.acp` is forced to `[]`, personal `plugins` / `mcp_servers` / `hooks` configuration is removed, and the process cwd is an empty sandbox directory.
-- Only the HTTP MCP servers Cindy passes in `session/new` (for example `cindy_exec`, `cindy_helper`) are available as tools; non-MCP tool calls are blocked and fail the task closed.
+- Only the HTTP MCP servers Cindy passes in `session/new` or `session/fork` (for example `cindy_exec`, `cindy_helper`) are available as tools; non-MCP tool calls are blocked and fail the task closed.
 - `.env` / auth credentials and model cache files are symlinked from the source profile; the temporary profile and its bootstrap record are removed on exit.
 - Guest sharing (`--cindy-guest-workspace`) and remote invocation in HTTP API mode remain unsupported and exit closed.
 
