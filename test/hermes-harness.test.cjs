@@ -595,6 +595,28 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
         res.end(JSON.stringify({ object: 'hermes.session', session: { id: 'remote-fork' } }));
         return;
       }
+      if (req.url === '/api/sessions/remote-s1' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'hermes.session', session: { id: 'remote-s1', title: 'Demo session' } }));
+        return;
+      }
+      if (req.url.startsWith('/api/sessions?') && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: [
+          { id: 'remote-s1', title: 'Demo session', last_active: 1797500000 },
+          { id: 'remote-fork', title: 'Branch session', last_active: 1797500001 },
+        ], has_more: false }));
+        return;
+      }
+      if (req.url.startsWith('/api/sessions/remote-s1/messages?') && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', session_id: 'remote-s1', data: [
+          { id: 1, role: 'user', content: 'Earlier question' },
+          { id: 2, role: 'assistant', content: 'Earlier answer', reasoning_content: 'Earlier thought', tool_calls: [{ id: 'call-old', name: 'terminal', arguments: '{"command":"pwd"}' }] },
+          { id: 3, role: 'tool', tool_call_id: 'call-old', content: '/workspace' },
+        ] }));
+        return;
+      }
       if (req.url === '/api/sessions/remote-s1/chat/stream' && req.method === 'POST') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
         res.write('event: run.started\ndata: {"event":"run.started","run_id":"run1","session_id":"remote-s1"}\n\n');
@@ -743,7 +765,7 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     const init = await rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'test', version: '1' } });
     assert.equal(init.result.agentCapabilities.loadSession, true);
     assert.equal(init.result.agentCapabilities.promptCapabilities.image, true);
-    assert.deepEqual(init.result.agentCapabilities.sessionCapabilities, { fork: {}, resume: {} });
+    assert.deepEqual(init.result.agentCapabilities.sessionCapabilities, { fork: {}, list: {}, resume: {} });
     const created = await rpc('session/new', { cwd: '/tmp', mcpServers: [] });
     assert.equal(created.result.sessionId, 'remote-s1');
     const modelOption = created.result.configOptions.find((o) => o.id === 'model');
@@ -786,6 +808,22 @@ test('HTTP API mode: worker bridge and ACP adapter translate the full turn', asy
     assert.equal(thoughts, 'Plan: ');
     assert.ok(updates.some((u) => u.sessionUpdate === 'tool_call_update' && u.status === 'in_progress'
       && Array.isArray(u.content) && u.content[0] && u.content[0].content && u.content[0].content.text === 'running ls'));
+
+    const beforeResume = messages.length;
+    const resumed = await rpc('session/resume', { sessionId: 'remote-s1', cwd: '/tmp', mcpServers: [] });
+    assert.equal(resumed.result.sessionId, 'remote-s1');
+    const historyNotices = messages.slice(beforeResume).filter((m) => m.method === 'session/update').map((m) => m.params);
+    assert.ok(historyNotices.some((u) => u.sessionUpdate === 'user_message_chunk' && u.content.text === 'Earlier question'));
+    assert.ok(historyNotices.some((u) => u.sessionUpdate === 'agent_message_chunk' && u.content.text === 'Earlier answer'));
+    assert.ok(historyNotices.some((u) => u.sessionUpdate === 'agent_thought_chunk' && u.content.text === 'Earlier thought'));
+    assert.ok(historyNotices.some((u) => u.sessionUpdate === 'tool_call' && u.toolCallId === 'call-old' && u.kind === 'execute'));
+    assert.ok(historyNotices.some((u) => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'call-old' && u.status === 'completed'));
+
+    const listed = await rpc('session/list', {});
+    assert.equal(listed.result.sessions.length, 2);
+    assert.equal(listed.result.sessions[0].sessionId, 'remote-s1');
+    assert.equal(listed.result.sessions[0].title, 'Demo session');
+    assert.equal(listed.result.sessions[0].updatedAt, '1797500000');
     const approvalReq = messages.find((m) => m.method === 'session/request_permission');
     assert.ok(approvalReq);
     assert.equal(approvalReq.params.toolCall.rawInput.command, 'rm -rf /tmp/x');

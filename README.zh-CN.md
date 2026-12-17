@@ -11,7 +11,7 @@
 3. 选择运行模式并保存：
    - **本机**：运行 `hermes -p <profile> acp`，任务的文件读写和命令都作用在本机真实项目目录。
    - **SSH**：通过 `ssh user@host` 在远程节点运行 `hermes acp`，支持端口、私钥、ProxyJump、远端 `hermes` 命令路径和白名单额外参数。会话工作目录会改写成配置的远程目录；未配置时先通过 SSH 查询远端 `$HOME` 并作为默认目录。不传 Cindy 的 MCP 服务（本机工具在节点上不可达）。
-   - **HTTP API**：用 `baseUrl` + API Token 连接 Hermes API Server（例如 `https://m.7mars.com`；局域网地址如 `http://10.1.1.55:8642` 也可用，但必须在设置页显式勾选明文 HTTP 风险确认）。ACP 入口把 `session/new`、`session/load`、`session/resume`、`session/fork`、`session/prompt`、工具事件和 `session/request_permission` 转换到 Hermes HTTP API（`/api/sessions`、`/api/sessions/{id}/fork`、`/chat/stream`、`/v1/runs/{id}/approval`）；HTTP 分支会话会继承源会话的模型与推理档位。模型列表与推理档位来自远端 `/api/model/options`，支持会话内切换模型/档位和文本+内联图片提示。Token 保存在 Cindy 保险库的 `hermes_api_token`，只存在于插件 Node worker 内存中，不写入设置文件，ACP 入口也拿不到；入口通过 worker 的本机回环桥接访问远端。
+   - **HTTP API**：用 `baseUrl` + API Token 连接 Hermes API Server（例如 `https://m.7mars.com`；局域网地址如 `http://10.1.1.55:8642` 也可用，但必须在设置页显式勾选明文 HTTP 风险确认）。ACP 入口把 `session/new`、`session/load`、`session/resume`、`session/fork`、`session/prompt`、工具事件和 `session/request_permission` 转换到 Hermes HTTP API（`/api/sessions`、`/api/sessions/{id}/fork`、`/chat/stream`、`/v1/runs/{id}/approval`）；HTTP 分支会话会继承源会话的模型与推理档位；`session/list` 代理 `/api/sessions`，`session/load` / `session/resume` 会在响应前把 `/api/sessions/{id}/messages` 回放为 ACP 历史更新。模型列表与推理档位来自远端 `/api/model/options`，支持会话内切换模型/档位和文本+内联图片提示。Token 保存在 Cindy 保险库的 `hermes_api_token`，只存在于插件 Node worker 内存中，不写入设置文件，ACP 入口也拿不到；入口通过 worker 的本机回环桥接访问远端。
 
 ## 设置项
 

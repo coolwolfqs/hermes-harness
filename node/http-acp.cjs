@@ -116,6 +116,29 @@ function buildPromptContent(prompt) {
   return parts.map((p) => p.text).filter((t) => t !== undefined).join('\n');
 }
 
+function flattenMessageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const block of content) {
+    if (!block) continue;
+    if (typeof block === 'string') { parts.push(block); continue; }
+    if (typeof block.text === 'string') { parts.push(block.text); continue; }
+    if (block.type === 'text' && block.content && typeof block.content.text === 'string') parts.push(block.content.text);
+  }
+  return parts.join('\n').trim();
+}
+
+function toolArgsFromCall(call) {
+  if (!call || typeof call !== 'object') return undefined;
+  if (call.args && typeof call.args === 'object') return call.args;
+  if (call.arguments && typeof call.arguments === 'object') return call.arguments;
+  if (typeof call.function === 'object' && call.function && typeof call.function.arguments === 'string') {
+    try { const parsed = JSON.parse(call.function.arguments); if (parsed && typeof parsed === 'object') return parsed; } catch { /* ignore */ }
+  }
+  return undefined;
+}
+
 function toolKind(name) {
   const n = String(name || '').toLowerCase();
   if (/terminal|shell|exec|command|bash|run_/.test(n)) return 'execute';
@@ -213,6 +236,51 @@ function start() {
     }
   }
   let seq = 0;
+
+  async function replayRemoteHistory(sessionId) {
+    try {
+      const res = await bridgeFetch('/api/sessions/' + encodeURIComponent(sessionId) + '/messages?order=oldest&limit=500', {
+        headers: { accept: 'application/json' },
+      }, { timeoutMs: 15000 });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      const rows = data && Array.isArray(data.data) ? data.data : [];
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        const role = String(row.role || '');
+        const text = flattenMessageText(row.content);
+        if (role === 'user') {
+          if (text) update(sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+        } else if (role === 'assistant') {
+          const thought = typeof row.reasoning_content === 'string' ? row.reasoning_content
+            : (typeof row.reasoning === 'string' ? row.reasoning : '');
+          if (thought) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: thought } });
+          if (text) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+          const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
+          for (const call of calls) {
+            if (!call || typeof call !== 'object') continue;
+            const callId = String(call.id || call.call_id || call.tool_call_id || '').trim();
+            if (!callId) continue;
+            const name = String(call.name || (call.function && call.function.name) || 'tool').trim() || 'tool';
+            update(sessionId, {
+              sessionUpdate: 'tool_call',
+              toolCallId: callId,
+              title: name,
+              kind: toolKind(name),
+              status: 'in_progress',
+              rawInput: toolArgsFromCall(call),
+            });
+          }
+        } else if (role === 'tool') {
+          const callId = String(row.tool_call_id || row.toolCallId || '').trim();
+          if (!callId) continue;
+          const updateParams = { sessionUpdate: 'tool_call_update', toolCallId: callId, status: 'completed' };
+          if (text) updateParams.content = [{ type: 'content', content: { type: 'text', text } }];
+          update(sessionId, updateParams);
+        }
+      }
+    } catch { /* history replay is best-effort */ }
+  }
 
   function writeMessage(msg) {
     process.stdout.write(JSON.stringify(msg) + '\n');
@@ -638,6 +706,7 @@ function start() {
             promptCapabilities: { image: true },
             sessionCapabilities: {
               fork: {},
+              list: {},
               resume: {},
             },
           },
@@ -659,7 +728,34 @@ function start() {
         const state = getSession(sessionId);
         const catalog = await loadCatalog();
         if (!state.modelId) state.modelId = catalog.currentId || '';
+        await replayRemoteHistory(sessionId);
         return { sessionId, configOptions: modeConfigOptions(state, catalog) };
+      }
+      case 'session/list': {
+        const cursor = params && typeof params.cursor === 'string' ? params.cursor.trim() : '';
+        if (cursor && !/^\d+$/.test(cursor)) return { sessions: [] };
+        const offset = cursor ? Number(cursor) : 0;
+        const res = await bridgeFetch('/api/sessions?limit=51&offset=' + offset, {
+          headers: { accept: 'application/json' },
+        }, { timeoutMs: 15000 });
+        if (!res.ok) throw await responseError(res);
+        const data = await res.json().catch(() => ({}));
+        const rows = data && Array.isArray(data.data) ? data.data : [];
+        const page = rows.slice(0, 50);
+        const sessions = page.map((row) => {
+          const id = row && (row.id || row.session_id);
+          if (!id || typeof id !== 'string') return null;
+          const updated = row.last_active || row.updated_at || row.updatedAt;
+          return {
+            sessionId: id,
+            cwd: typeof row.cwd === 'string' ? row.cwd : '',
+            title: typeof row.title === 'string' ? row.title : null,
+            updatedAt: updated === undefined || updated === null ? null : String(updated),
+          };
+        }).filter(Boolean);
+        const out = { sessions };
+        if (rows.length > 50) out.nextCursor = String(offset + 50);
+        return out;
       }
       case 'session/fork': {
         const sourceId = params && params.sessionId;
