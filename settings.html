@@ -59,6 +59,9 @@
   button:disabled { opacity: 0.5; cursor: default; }
   button:focus-visible { outline: 2px solid var(--focus-ring, #4c8bf5); outline-offset: 2px; }
   .foot { margin: 16px 0 0; color: var(--text-tertiary, #8a8a86); font-size: 12px; }
+  .backup-list { margin: 8px 0 0; white-space: pre-wrap; }
+  .backup-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
+  .backup-row button { height: 26px; padding: 0 12px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -179,6 +182,7 @@
   <div class="actions">
     <button id="save"></button>
     <button id="refresh"></button>
+    <button id="sync-now-btn" type="button"></button>
     <button id="probe-btn" type="button"></button>
     <button id="diagnostics-btn" type="button"></button>
     <button id="copy-report-btn" type="button" hidden></button>
@@ -186,6 +190,24 @@
   </div>
   <pre class="help mono preview" id="probe-result" hidden></pre>
   <pre class="help mono preview" id="diagnostics-result" hidden></pre>
+
+  <div class="section">
+    <div class="section-title" id="sync-history-title"></div>
+    <p class="help" id="sync-history-help"></p>
+    <div class="actions">
+      <button id="clear-history-btn" type="button"></button>
+    </div>
+    <pre class="help mono preview" id="sync-history"></pre>
+  </div>
+
+  <div class="section">
+    <div class="section-title" id="backup-title"></div>
+    <p class="help" id="backup-help"></p>
+    <div class="actions">
+      <button id="load-backups-btn" type="button"></button>
+    </div>
+    <div class="help backup-list" id="backup-list"></div>
+  </div>
 
   <div class="section">
     <div class="section-title" id="models-title"></div>

@@ -379,6 +379,10 @@ test('logic page relays settings requests and publishes harness state', async ()
           if (req.method === 'syncPreview') return { ok: true, result: { ok: true, changed: true, providerId: req.params.providerId, scope: req.params.syncScope, baseUrl: 'http://10.1.1.22:3000/v1', changes: [{ kind: 'baseUrl', path: 'providers.newapi.base_url', from: 'old', to: 'http://10.1.1.22:3000/v1' }], models: null, warnings: [] } };
           if (req.method === 'listProfiles') return { ok: true, result: { ok: true, profiles: [{ id: 'default', exists: true }, { id: 'work', exists: true }] } };
           if (req.method === 'listCindyProviders') return { ok: true, result: { ok: true, providers: [{ id: 'newapi', name: 'Locl-API', baseUrl: 'http://10.1.1.22:3000/v1', runtimeKeys: ['pi'], modelCount: 19 }, { id: 'other', name: 'Other', baseUrl: 'http://other/v1', runtimeKeys: ['pi'], modelCount: 2 }] } };
+          if (req.method === 'syncHistory') return { ok: true, result: { ok: true, entries: [{ at: 1797488000000, ok: true, providerId: 'newapi', scope: 'url', changed: true, changesCount: 1 }] } };
+          if (req.method === 'clearSyncHistory') return { ok: true, result: { ok: true, entries: [] } };
+          if (req.method === 'listBackups') return { ok: true, result: { ok: true, profile: req.params.profile || 'cindy', backups: [{ name: '20261217-150000-000-abcdef.yaml', size: 120, createdAt: 1797488000000 }] } };
+          if (req.method === 'restoreBackup') return { ok: true, result: { ok: true, restored: req.params.name, profile: req.params.profile || 'cindy', safetyBackup: '20261217-150001-000-abcdef.yaml' } };
           if (req.method === 'probeEnvironment') return { ok: true, result: { ok: true, mode: 'local', version: 'v1.2.3', checks: [{ id: 'hermes', ok: true, value: 'v1.2.3' }], remoteWorkspace: { supported: true } } };
           if (req.method === 'runDiagnostics') return { ok: true, result: { ok: true, mode: 'local', pluginVersion: '1.9.0', checks: [{ id: 'mcp', ok: true, value: 'dedupe + max 16' }], report: 'Hermes Harness diagnostics\nmode: local\n' } };
           return { ok: false, message: 'unknown' };
@@ -443,6 +447,34 @@ test('logic page relays settings requests and publishes harness state', async ()
   assert.equal(cacheRes.ok, true);
   assert.equal(cacheRes.result.source, 'local');
   assert.ok(calls.some((c) => c.method === 'modelCacheStatus' && c.params && c.params.config && c.params.config.profile === 'work'));
+
+  await channel.onmessage({ data: { type: 'sync-now', reqId: 'sync-now-1' } });
+  const syncNowRes = posted.find((m) => m.reqId === 'sync-now-1');
+  assert.equal(syncNowRes.ok, true);
+  assert.equal(syncNowRes.sync.ok, true);
+  assert.ok(calls.some((c) => c.method === 'syncFromCindy'));
+
+  await channel.onmessage({ data: { type: 'sync-history', reqId: 'history-1' } });
+  const historyRes = posted.find((m) => m.reqId === 'history-1');
+  assert.equal(historyRes.ok, true);
+  assert.equal(historyRes.result.entries.length, 1);
+
+  await channel.onmessage({ data: { type: 'clear-sync-history', reqId: 'history-clear-1' } });
+  const clearRes = posted.find((m) => m.reqId === 'history-clear-1');
+  assert.equal(clearRes.ok, true);
+  assert.deepEqual(clearRes.result.entries, []);
+
+  await channel.onmessage({ data: { type: 'list-backups', reqId: 'backups-1', profile: 'work' } });
+  const backupsRes = posted.find((m) => m.reqId === 'backups-1');
+  assert.equal(backupsRes.ok, true);
+  assert.equal(backupsRes.result.profile, 'work');
+  assert.equal(backupsRes.result.backups.length, 1);
+
+  await channel.onmessage({ data: { type: 'restore-backup', reqId: 'restore-1', name: '20261217-150000-000-abcdef.yaml', profile: 'work' } });
+  const restoreRes = posted.find((m) => m.reqId === 'restore-1');
+  assert.equal(restoreRes.ok, true);
+  assert.equal(restoreRes.result.restored, '20261217-150000-000-abcdef.yaml');
+  assert.ok(calls.some((c) => c.method === 'restoreBackup' && c.params.name === '20261217-150000-000-abcdef.yaml' && c.params.profile === 'work'));
 
   await channel.onmessage({ data: { type: 'profile-list', reqId: 'profiles-1' } });
   const profilesRes = posted.find((m) => m.reqId === 'profiles-1');
@@ -1966,6 +1998,100 @@ test('worker sync scopes preview and apply base_url, models and default model', 
   }
 });
 
+
+test('worker sync creates YAML backups, records redacted history and restores backups', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const dataDir = path.join(dir, 'plugin-data');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileFile = path.join(profileDir, 'config.yaml');
+  const original = 'model:\n  provider: newapi\n  base_url: https://old.example/v1\nproviders:\n  newapi:\n    base_url: https://old.example/v1\n';
+  fs.writeFileSync(profileFile, original);
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+  db.prepare('INSERT INTO custom_providers (id,name,runtimes) VALUES (?,?,?)').run('newapi', 'Locl-API', JSON.stringify({
+    pi: { baseUrl: 'http://10.1.1.22:3000/v1', models: [{ id: 'm1' }] },
+  }));
+  db.close();
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'work', hermesPath: '', cindyProviderId: 'newapi', syncScope: 'url+models' }, { settingsFile: settings });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings,
+    CINDY_DATA_DIR: cindy, HERMES_HARNESS_DATA_DIR: dataDir,
+  });
+  try {
+    const first = await worker.call('syncFromCindy', {});
+    assert.equal(first.result.ok, true);
+    assert.equal(first.result.changed, true);
+    assert.match(first.result.backup, /^\d{8}-\d{6}-\d{3}-[a-f0-9]{6}\.yaml$/);
+    const backupDir = path.join(dataDir, 'backups', 'work');
+    const firstBackupFile = path.join(backupDir, first.result.backup);
+    assert.equal(fs.readFileSync(firstBackupFile, 'utf8'), original);
+    assert.equal(fs.statSync(firstBackupFile).mode & 0o777, 0o600);
+
+    const listed = await worker.call('listBackups', {});
+    assert.equal(listed.result.ok, true);
+    assert.equal(listed.result.profile, 'work');
+    assert.equal(listed.result.backups.length, 1);
+    assert.equal(listed.result.backups[0].name, first.result.backup);
+
+    const history1 = await worker.call('syncHistory', {});
+    assert.equal(history1.result.ok, true);
+    assert.equal(history1.result.entries.length, 1);
+    assert.equal(history1.result.entries[0].ok, true);
+    assert.equal(history1.result.entries[0].providerId, 'newapi');
+    assert.equal(history1.result.entries[0].scope, 'url+models');
+    assert.equal(history1.result.entries[0].changed, true);
+    assert.equal(history1.result.entries[0].backup, first.result.backup);
+    assert.equal(JSON.stringify(history1.result).includes('https://old.example/v1'), false);
+    const historyRaw = fs.readFileSync(path.join(dataDir, 'sync-history.json'), 'utf8');
+    assert.ok(!historyRaw.includes('API_KEY'));
+
+    // Idempotent second sync records unchanged history without creating another backup.
+    const second = await worker.call('syncFromCindy', {});
+    assert.equal(second.result.ok, true);
+    assert.equal(second.result.changed, false);
+    assert.equal((await worker.call('listBackups', {})).result.backups.length, 1);
+    const history2 = await worker.call('syncHistory', {});
+    assert.equal(history2.result.entries.length, 2);
+    assert.equal(history2.result.entries[0].changed, false);
+
+    // syncProvider also backs up before changing the config.
+    const providerSync = await worker.call('syncProvider', { providerId: 'newapi', baseUrl: 'http://10.1.1.23:3000/v1' });
+    assert.equal(providerSync.result.ok, true);
+    assert.equal(providerSync.result.changed, true);
+    assert.match(providerSync.result.backup, /^\d{8}-\d{6}-\d{3}-[a-f0-9]{6}\.yaml$/);
+    assert.equal((await worker.call('listBackups', {})).result.backups.length, 2);
+
+    // Restore the oldest backup (the original content).
+    const backupsAfter = (await worker.call('listBackups', {})).result.backups;
+    const oldest = backupsAfter[backupsAfter.length - 1];
+    assert.equal(fs.readFileSync(path.join(backupDir, oldest.name), 'utf8'), original);
+    const restored = await worker.call('restoreBackup', { name: oldest.name });
+    assert.equal(restored.result.ok, true);
+    assert.equal(restored.result.restored, oldest.name);
+    assert.match(restored.result.safetyBackup, /^\d{8}-\d{6}-\d{3}-[a-f0-9]{6}\.yaml$/);
+    assert.equal(fs.readFileSync(profileFile, 'utf8'), original);
+    assert.equal((await worker.call('listBackups', {})).result.backups.length, 3);
+
+    const bad = await worker.call('restoreBackup', { name: '../config.yaml' });
+    assert.equal(bad.result.ok, false);
+    assert.equal(bad.result.error, 'invalid-backup');
+    const missing = await worker.call('restoreBackup', { name: '20261217-000000-000-abcdef.yaml' });
+    assert.equal(missing.result.ok, false);
+    assert.equal(missing.result.error, 'backup-not-found');
+
+    const cleared = await worker.call('clearSyncHistory', {});
+    assert.equal(cleared.result.ok, true);
+    assert.deepEqual((await worker.call('syncHistory', {})).result.entries, []);
+  } finally {
+    worker.stop();
+  }
+});
 
 test('hermes-acp entry omits -p for the default Hermes profile', async () => {
   const dir = tempDir();

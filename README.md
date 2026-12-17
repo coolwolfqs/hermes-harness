@@ -70,6 +70,8 @@ Provider full sync and preview:
 - `full`: after `url+models`, if the current `model.default` is no longer in the synced list, select the first available model and sync `providers.<id>.model` as well.
 - The settings page adds a Sync scope selector and a Preview sync button. Preview reports base_url, model add/remove/keep and default-model changes without writing the file; actual sync still runs on plugin start, refresh, settings save and the periodic check.
 - If the Cindy provider has no usable chat models, model list sync is skipped with a warning and existing model configuration is left untouched.
+- The settings page adds a Sync now button that triggers an immediate provider sync, plus a Sync history panel (newest 20 attempts, redacted: no keys or config contents) with a Clear history button.
+- Before each sync modifies the Hermes profile `config.yaml`, the previous file is saved to the plugin data directory under `backups/<profile>/` (rolling newest 10, mode 0600). The settings page lists backups and lets you restore one after a confirming click; restoring also saves the current config as a new backup first.
 
 ## Compatibility handled by the entry
 

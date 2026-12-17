@@ -16,6 +16,8 @@ const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
 const { redactSensitiveText, sanitizeCheck, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
 const modelCache = require('./model-cache.cjs');
+const syncHistory = require('./sync-history.cjs');
+const yamlBackup = require('./yaml-backup.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 
@@ -903,7 +905,7 @@ async function syncPreview(params) {
   });
 }
 
-async function syncFromCindy() {
+async function performCindySync() {
   const cfg = readConfig();
   const resolved = resolveEffectiveProvider(undefined, cfg);
   if (!resolved.ok) {
@@ -938,6 +940,12 @@ async function syncFromCindy() {
       if (attempt < 2) continue;
       return { ok: false, error: 'config-busy', providerId };
     }
+    let backup;
+    try { backup = yamlBackup.createBackup(cfg.profile, file.text); }
+    catch (e) { backup = { ok: false, error: 'backup-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+    if (!backup || !backup.ok) {
+      return { ok: false, error: 'backup-failed', providerId, message: backup && backup.message };
+    }
     let mode = 0o600;
     try { mode = file.stat.mode & 0o777; } catch { /* default */ }
     const tmp = file.file + '.' + process.pid + '.' + attempt + '.tmp';
@@ -949,9 +957,40 @@ async function syncFromCindy() {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       return { ok: false, error: 'config-write-failed', providerId, message: String((e && e.message) || e).slice(0, 200) };
     }
-    return Object.assign({ source: 'cindy' }, planForOutput(plan), autoMeta);
+    return Object.assign({ source: 'cindy', backup: backup.name }, planForOutput(plan), autoMeta);
   }
   return { ok: false, error: 'config-busy', providerId };
+}
+
+async function syncFromCindy() {
+  const startedAt = Date.now();
+  let result;
+  try {
+    result = await performCindySync();
+  } catch (e) {
+    result = { ok: false, error: 'sync-failed', message: String((e && e.message) || e).slice(0, 200) };
+  }
+  if (!result || typeof result !== 'object') result = { ok: false, error: 'empty-result' };
+  let cfg = readConfig();
+  try {
+    syncHistory.recordSync({
+      at: Date.now(),
+      ok: result.ok === true,
+      providerId: result.providerId || '',
+      profile: result.profile || cfg.profile || 'default',
+      scope: result.scope || cfg.syncScope || 'url',
+      changed: result.changed === true,
+      changesCount: Array.isArray(result.changes) ? result.changes.length : 0,
+      warnings: Array.isArray(result.warnings) ? result.warnings : [],
+      auto: result.auto === true,
+      autoSource: result.autoSource || '',
+      baseUrl: result.baseUrl || '',
+      error: result.ok === true ? '' : (result.error || 'sync-failed'),
+      backup: result.backup || '',
+      durationMs: Date.now() - startedAt,
+    });
+  } catch { /* history must never break sync */ }
+  return result;
 }
 
 async function syncProvider(params) {
@@ -989,6 +1028,10 @@ async function syncProvider(params) {
       if (attempt < 2) continue;
       return { ok: false, error: 'config-busy' };
     }
+    let backup;
+    try { backup = yamlBackup.createBackup(cfg.profile, fs.readFileSync(file, 'utf8')); }
+    catch (e) { backup = { ok: false, error: 'backup-failed', message: String((e && e.message) || e).slice(0, 200) }; }
+    if (!backup || !backup.ok) return { ok: false, error: 'backup-failed', message: backup && backup.message };
     let mode = 0o600;
     try { mode = before.mode & 0o777; } catch { /* default */ }
     const tmp = file + '.' + process.pid + '.' + attempt + '.tmp';
@@ -1000,9 +1043,57 @@ async function syncProvider(params) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       return { ok: false, error: 'config-write-failed', message: String((e && e.message) || e).slice(0, 200) };
     }
-    return { ok: true, changed: true, providerId, baseUrl, profile: cfg.profile };
+    return { ok: true, changed: true, providerId, baseUrl, profile: cfg.profile, backup: backup.name };
   }
   return { ok: false, error: 'config-busy' };
+}
+
+function listProfileBackups(params) {
+  const cfg = readConfig();
+  const override = applyProfileOverride(cfg, params);
+  if (!override.ok) return override;
+  const profile = override.cfg.profile || 'default';
+  const listed = yamlBackup.listBackups(profile);
+  return Object.assign({ ok: true, profile }, listed.ok ? listed : { backups: [] }, listed.ok ? {} : { error: listed.error });
+}
+
+async function restoreProfileBackup(params) {
+  const cfg = readConfig();
+  const override = applyProfileOverride(cfg, params);
+  if (!override.ok) return override;
+  const profile = override.cfg.profile || 'default';
+  const name = params && typeof params.name === 'string' ? params.name.trim() : '';
+  const backup = yamlBackup.readBackup(profile, name);
+  if (!backup || !backup.ok) return { ok: false, error: (backup && backup.error) || 'backup-not-found' };
+  const file = profileConfigPath(profile);
+  let currentText = '';
+  let mode = 0o600;
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) return { ok: false, error: 'config-not-found' };
+    if (stat.size > 4 * 1024 * 1024) return { ok: false, error: 'config-too-large' };
+    currentText = fs.readFileSync(file, 'utf8');
+    mode = stat.mode & 0o777;
+  } catch {
+    return { ok: false, error: 'config-not-found' };
+  }
+  let safety = null;
+  try { safety = yamlBackup.createBackup(profile, currentText); } catch { safety = null; }
+  const tmp = file + '.' + process.pid + '.restore.tmp';
+  try {
+    fs.writeFileSync(tmp, backup.text, { mode });
+    try { fs.chmodSync(tmp, mode); } catch { /* ignore */ }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    return { ok: false, error: 'config-write-failed', message: String((e && e.message) || e).slice(0, 200) };
+  }
+  return {
+    ok: true,
+    restored: name,
+    profile,
+    safetyBackup: safety && safety.ok ? safety.name : '',
+  };
 }
 
 function listProfilesResult() {
@@ -1448,6 +1539,23 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'syncFromCindy') {
     syncFromCindy().then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
+    return;
+  }
+  if (req.method === 'syncHistory') {
+    reply({ jsonrpc: '2.0', id, result: { ok: true, entries: syncHistory.listHistory() } });
+    return;
+  }
+  if (req.method === 'clearSyncHistory') {
+    reply({ jsonrpc: '2.0', id, result: syncHistory.clearHistory() });
+    return;
+  }
+  if (req.method === 'listBackups') {
+    reply({ jsonrpc: '2.0', id, result: listProfileBackups(params) });
+    return;
+  }
+  if (req.method === 'restoreBackup') {
+    restoreProfileBackup(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
       (e) => reply({ jsonrpc: '2.0', id, result: { ok: false, error: String((e && e.message) || e).slice(0, 200) } }));
     return;
   }

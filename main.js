@@ -303,6 +303,44 @@ if (channel) {
           : { type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'sync-now') {
+        const sync = await syncProviderFromCindy(true);
+        await syncBridge(true);
+        channel.postMessage({ type: 'sync-now-result', reqId: msg.reqId, ok: true, sync });
+        return;
+      }
+      if (msg.type === 'sync-history') {
+        const r = await cindy.node.request({ method: 'syncHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'sync-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'clear-sync-history') {
+        const r = await cindy.node.request({ method: 'clearSyncHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'clear-sync-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'list-backups') {
+        const params = {};
+        if (typeof msg.profile === 'string' && msg.profile.trim()) params.profile = msg.profile.trim();
+        const r = await cindy.node.request({ method: 'listBackups', params });
+        channel.postMessage(r.ok
+          ? { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'list-backups-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'restore-backup') {
+        const params = { name: typeof msg.name === 'string' ? msg.name : '' };
+        if (typeof msg.profile === 'string' && msg.profile.trim()) params.profile = msg.profile.trim();
+        const r = await cindy.node.request({ method: 'restoreBackup', params, timeoutMs: 15000 });
+        channel.postMessage(r.ok
+          ? { type: 'restore-backup-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'status-refresh') {
         const publish = await publishHarness(true);
         channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish });
@@ -324,6 +362,16 @@ if (channel) {
         channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       } else if (msg.type === 'model-cache-status') {
         channel.postMessage({ type: 'model-cache-status-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'sync-now') {
+        channel.postMessage({ type: 'sync-now-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'sync-history') {
+        channel.postMessage({ type: 'sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'clear-sync-history') {
+        channel.postMessage({ type: 'clear-sync-history-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'list-backups') {
+        channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
+      } else if (msg.type === 'restore-backup') {
+        channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: String(e && e.message || e) });
       }
     }
   };

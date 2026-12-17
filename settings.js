@@ -140,6 +140,29 @@
       modelCacheSourceLocal: '本机',
       modelCacheSourceSsh: 'SSH',
       modelCacheSourceHttp: 'HTTP API',
+      syncNow: '立即同步',
+      syncing: '同步中…',
+      syncNowDone: '同步完成',
+      syncNowFailed: '同步失败',
+      syncHistoryTitle: '同步历史',
+      syncHistoryHelp: '最近 20 次 Cindy 供应商同步记录，不包含密钥或配置内容。',
+      syncHistoryEmpty: '暂无同步历史。',
+      clearHistory: '清空历史',
+      historyCleared: '已清空同步历史。',
+      historyClearFailed: '清空同步历史失败。',
+      historyLoadFailed: '读取同步历史失败。',
+      backupTitle: '配置备份',
+      backupHelp: '每次同步修改 Hermes profile 的 config.yaml 前会自动保存最近 10 份备份；恢复前会再次备份当前配置。',
+      backupsEmpty: '暂无配置备份。',
+      backupsLoad: '刷新备份列表',
+      backupsLoadFailed: '读取配置备份失败。',
+      restore: '恢复',
+      restoreConfirm: '确认恢复',
+      restoring: '恢复中…',
+      restoreDone: '已恢复上次备份。',
+      restoreFailed: '恢复备份失败。',
+      historyNoChange: '无变更',
+      historyChanged: '已变更',
       foot: '设置保存在本机用户数据目录（macOS: ~/Library/Application Support/cindy-hermes，Linux: ~/.local/share/cindy-hermes，Windows: %APPDATA%\\cindy-hermes），可用 HERMES_HARNESS_DATA_DIR 覆盖，不包含任何密钥。',
       errors: {
         'invalid-mode': '运行模式无效。',
@@ -285,6 +308,29 @@
       modelCacheSourceLocal: 'Local',
       modelCacheSourceSsh: 'SSH',
       modelCacheSourceHttp: 'HTTP API',
+      syncNow: 'Sync now',
+      syncing: 'Syncing…',
+      syncNowDone: 'Sync complete',
+      syncNowFailed: 'Sync failed',
+      syncHistoryTitle: 'Sync history',
+      syncHistoryHelp: 'Last 20 Cindy provider sync attempts. No keys or config contents are stored.',
+      syncHistoryEmpty: 'No sync history yet.',
+      clearHistory: 'Clear history',
+      historyCleared: 'Sync history cleared.',
+      historyClearFailed: 'Could not clear sync history.',
+      historyLoadFailed: 'Could not load sync history.',
+      backupTitle: 'Config backups',
+      backupHelp: 'Before each sync modifies the Hermes profile config.yaml, the last 10 backups are kept automatically; restoring also backs up the current config first.',
+      backupsEmpty: 'No config backups yet.',
+      backupsLoad: 'Refresh backups',
+      backupsLoadFailed: 'Could not load config backups.',
+      restore: 'Restore',
+      restoreConfirm: 'Confirm restore',
+      restoring: 'Restoring…',
+      restoreDone: 'Backup restored.',
+      restoreFailed: 'Could not restore backup.',
+      historyNoChange: 'unchanged',
+      historyChanged: 'changed',
       foot: 'Settings are stored in the user data directory (macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes), overridable with HERMES_HARNESS_DATA_DIR, and contain no secrets.',
       errors: {
         'invalid-mode': 'Invalid run mode.',
@@ -430,6 +476,29 @@
       modelCacheSourceLocal: 'ローカル',
       modelCacheSourceSsh: 'SSH',
       modelCacheSourceHttp: 'HTTP API',
+      syncNow: '今すぐ同期',
+      syncing: '同期中…',
+      syncNowDone: '同期完了',
+      syncNowFailed: '同期に失敗しました',
+      syncHistoryTitle: '同期履歴',
+      syncHistoryHelp: '直近 20 回の Cindy プロバイダー同期記録です。キーや設定内容は含みません。',
+      syncHistoryEmpty: '同期履歴はまだありません。',
+      clearHistory: '履歴を消去',
+      historyCleared: '同期履歴を消去しました。',
+      historyClearFailed: '同期履歴を消去できませんでした。',
+      historyLoadFailed: '同期履歴を読み込めませんでした。',
+      backupTitle: '設定バックアップ',
+      backupHelp: '同期で Hermes プロファイルの config.yaml を変更する前に、直近 10 件のバックアップを自動作成します。復元前にも現在の設定をバックアップします。',
+      backupsEmpty: '設定バックアップはまだありません。',
+      backupsLoad: 'バックアップ一覧を更新',
+      backupsLoadFailed: '設定バックアップを読み込めませんでした。',
+      restore: '復元',
+      restoreConfirm: '復元を確認',
+      restoring: '復元中…',
+      restoreDone: 'バックアップを復元しました。',
+      restoreFailed: 'バックアップを復元できませんでした。',
+      historyNoChange: '変更なし',
+      historyChanged: '変更あり',
       foot: '設定はユーザーデータディレクトリ（macOS: ~/Library/Application Support/cindy-hermes、Linux: ~/.local/share/cindy-hermes、Windows: %APPDATA%\\cindy-hermes）に保存され、HERMES_HARNESS_DATA_DIR で上書きできます。シークレットは含まれません。',
       errors: {
         'invalid-mode': '実行モードが無効です。',
@@ -575,6 +644,29 @@
       modelCacheSourceLocal: '로컬',
       modelCacheSourceSsh: 'SSH',
       modelCacheSourceHttp: 'HTTP API',
+      syncNow: '지금 동기화',
+      syncing: '동기화 중…',
+      syncNowDone: '동기화 완료',
+      syncNowFailed: '동기화 실패',
+      syncHistoryTitle: '동기화 기록',
+      syncHistoryHelp: '최근 20회 Cindy 공급자 동기화 기록입니다. 키나 설정 내용은 저장하지 않습니다.',
+      syncHistoryEmpty: '동기화 기록이 없습니다.',
+      clearHistory: '기록 지우기',
+      historyCleared: '동기화 기록을 지웠습니다.',
+      historyClearFailed: '동기화 기록을 지우지 못했습니다.',
+      historyLoadFailed: '동기화 기록을 읽지 못했습니다.',
+      backupTitle: '설정 백업',
+      backupHelp: '동기화가 Hermes 프로필의 config.yaml을 수정하기 전에 최근 10개 백업을 자동 보관하며, 복원 전에도 현재 설정을 백업합니다.',
+      backupsEmpty: '설정 백업이 없습니다.',
+      backupsLoad: '백업 목록 새로고침',
+      backupsLoadFailed: '설정 백업을 읽지 못했습니다.',
+      restore: '복원',
+      restoreConfirm: '복원 확인',
+      restoring: '복원 중…',
+      restoreDone: '백업을 복원했습니다.',
+      restoreFailed: '백업을 복원하지 못했습니다.',
+      historyNoChange: '변경 없음',
+      historyChanged: '변경됨',
       foot: '설정은 사용자 데이터 디렉터리(macOS: ~/Library/Application Support/cindy-hermes, Linux: ~/.local/share/cindy-hermes, Windows: %APPDATA%\\cindy-hermes)에 저장되며 HERMES_HARNESS_DATA_DIR로 재정의할 수 있습니다. 비밀 정보는 포함되지 않습니다.',
       errors: {
         'invalid-mode': '실행 모드가 올바르지 않습니다.',
@@ -648,6 +740,13 @@
     $('ssh-profile-label').textContent = t.sshProfileLabel;
     $('ssh-profile-help').textContent = t.sshProfileHelp;
     $('probe-btn').textContent = t.probeEnvironment;
+    $('sync-now-btn').textContent = t.syncNow;
+    $('sync-history-title').textContent = t.syncHistoryTitle;
+    $('sync-history-help').textContent = t.syncHistoryHelp;
+    $('clear-history-btn').textContent = t.clearHistory;
+    $('backup-title').textContent = t.backupTitle;
+    $('backup-help').textContent = t.backupHelp;
+    $('load-backups-btn').textContent = t.backupsLoad;
     $('diagnostics-btn').textContent = t.diagnosticsButton;
     $('copy-report-btn').textContent = t.copyReport;
     $('save-report-btn').textContent = t.saveReport;
@@ -948,6 +1047,107 @@
     }
   }
 
+  function renderSyncHistory(entries) {
+    var el = $('sync-history');
+    if (!el) return;
+    var list = Array.isArray(entries) ? entries : [];
+    if (!list.length) {
+      el.textContent = t.syncHistoryEmpty;
+      return;
+    }
+    var lines = [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i] || {};
+      var when = e.at ? new Date(e.at).toLocaleString() : '';
+      var parts = [when, e.ok ? t.syncOk : t.syncFailed];
+      if (e.providerId) parts.push(e.providerId);
+      if (e.scope) parts.push(e.scope);
+      parts.push(e.changed ? t.historyChanged : t.historyNoChange);
+      if (e.changesCount) parts.push(e.changesCount);
+      if (!e.ok && e.error) parts.push(e.error);
+      lines.push(parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · '));
+    }
+    el.textContent = lines.join('\n');
+  }
+
+  async function loadSyncHistory() {
+    try {
+      var res = await request('sync-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) renderSyncHistory(res.result.entries);
+      else renderSyncHistory([]);
+      if (!res.ok || (res.result && res.result.ok === false)) {
+        $('sync-history').textContent = t.historyLoadFailed + (res.error ? ': ' + errorText(res.error) : '');
+      }
+    } catch (e) {
+      $('sync-history').textContent = t.historyLoadFailed;
+    }
+  }
+
+  function renderBackups(result) {
+    var container = $('backup-list');
+    if (!container) return;
+    container.innerHTML = '';
+    var backups = result && Array.isArray(result.backups) ? result.backups : [];
+    if (!backups.length) {
+      container.textContent = t.backupsEmpty;
+      return;
+    }
+    for (var i = 0; i < backups.length; i++) {
+      (function (b) {
+        var row = document.createElement('div');
+        row.className = 'backup-row';
+        var label = document.createElement('span');
+        var when = b.createdAt ? new Date(b.createdAt).toLocaleString() : '';
+        label.textContent = (b.name || '') + (b.size ? ' · ' + b.size + ' B' : '') + (when ? ' · ' + when : '');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = t.restore;
+        btn.addEventListener('click', async function () {
+          if (btn.dataset.confirm !== '1') {
+            btn.dataset.confirm = '1';
+            btn.textContent = t.restoreConfirm;
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = t.restoring;
+          try {
+            var res = await request('restore-backup', {
+              name: b.name,
+              profile: $('profile').value.trim(),
+            }, 15000);
+            if (res.ok && res.result && res.result.ok) {
+              setMessage(t.restoreDone, 'success');
+              loadBackups();
+            } else {
+              setMessage(t.restoreFailed + ((res.result && res.result.error) || res.error ? ': ' + errorText((res.result && res.result.error) || res.error) : ''), 'error');
+            }
+          } catch (e) {
+            setMessage(t.restoreFailed, 'error');
+          } finally {
+            btn.disabled = false;
+            btn.textContent = t.restore;
+            btn.dataset.confirm = '';
+          }
+        });
+        row.appendChild(label);
+        row.appendChild(btn);
+        container.appendChild(row);
+      })(backups[i]);
+    }
+  }
+
+  async function loadBackups() {
+    try {
+      var res = await request('list-backups', { profile: $('profile').value.trim() }, 10000);
+      if (res.ok && res.result && res.result.ok) renderBackups(res.result);
+      else {
+        $('backup-list').textContent = t.backupsLoadFailed + (res.error ? ': ' + errorText(res.error) : '');
+      }
+    } catch (e) {
+      $('backup-list').textContent = t.backupsLoadFailed;
+    }
+  }
+
   function hidePreview() {
     var el = $('sync-preview');
     if (!el) return;
@@ -1091,6 +1291,51 @@
     }
   }
 
+  $('sync-now-btn').addEventListener('click', async function () {
+    var btn = $('sync-now-btn');
+    btn.disabled = true;
+    btn.textContent = t.syncing;
+    try {
+      var res = await request('sync-now', {}, 30000);
+      if (res.ok && res.sync) {
+        showSync(res.sync);
+        setMessage(res.sync.ok ? t.syncNowDone : t.syncNowFailed, res.sync.ok ? 'success' : 'error');
+        loadSyncHistory();
+        loadBackups();
+      } else {
+        setMessage(t.syncNowFailed + (res.error ? ': ' + errorText(res.error) : ''), 'error');
+      }
+    } catch (e) {
+      setMessage(t.syncNowFailed, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.syncNow;
+    }
+  });
+
+  $('clear-history-btn').addEventListener('click', async function () {
+    var btn = $('clear-history-btn');
+    btn.disabled = true;
+    try {
+      var res = await request('clear-sync-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) {
+        setMessage(t.historyCleared, 'success');
+        loadSyncHistory();
+      } else setMessage(t.historyClearFailed, 'error');
+    } catch (e) {
+      setMessage(t.historyClearFailed, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('load-backups-btn').addEventListener('click', async function () {
+    var btn = $('load-backups-btn');
+    btn.disabled = true;
+    await loadBackups();
+    btn.disabled = false;
+  });
+
   $('mode').addEventListener('change', updateModeFields);
   $('base-url').addEventListener('input', updateInsecureWarning);
   $('profile').addEventListener('change', function () {
@@ -1135,6 +1380,8 @@
         showSync(res.sync || (res.publish && res.publish.sync));
         showPublish(res.publish);
         loadModelCacheStatus();
+        loadSyncHistory();
+        loadBackups();
         if (res.publish && res.publish.available === false) {
           setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
         } else {
@@ -1162,6 +1409,8 @@
         loadProfiles($('profile').value || 'cindy');
         loadProviders($('cindy-provider').value || '', $('profile').value.trim());
         loadModelCacheStatus();
+        loadSyncHistory();
+        loadBackups();
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -1317,6 +1566,8 @@
       if (res.ok) {
         fillForm(res.config || {});
         loadModelCacheStatus();
+        loadSyncHistory();
+        loadBackups();
         loadProfiles((res.config && res.config.profile) || 'cindy');
         loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '', (res.config && res.config.profile) || 'cindy');
         setMessage('');

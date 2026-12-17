@@ -18,6 +18,9 @@ class FakeElement {
     this.listeners = {};
     this.attributes = {};
     this.style = {};
+    this.dataset = {};
+    this.className = '';
+    this.type = '';
     this._text = '';
     this._value = '';
     this._innerHTML = '';
@@ -158,6 +161,24 @@ function buildSettingsHarness() {
         ] } };
       case 'model-cache-status':
         return { type: 'model-cache-status-result', reqId: msg.reqId, ok: true, result: modelCache };
+      case 'sync-now':
+        return { type: 'sync-now-result', reqId: msg.reqId, ok: true, sync: {
+          ok: true, changed: true, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1',
+        } };
+      case 'sync-history':
+        return { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [
+          { at: now.getTime(), ok: true, providerId: 'newapi', profile: 'cindy', scope: 'url', changed: true, changesCount: 2, auto: true },
+        ] } };
+      case 'clear-sync-history':
+        return { type: 'clear-sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
+      case 'list-backups':
+        return { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: { ok: true, profile: 'cindy', backups: [
+          { name: '20261217-150000-000-abcdef.yaml', profile: 'cindy', size: 120, createdAt: now.getTime() },
+        ] } };
+      case 'restore-backup':
+        return { type: 'restore-backup-result', reqId: msg.reqId, ok: true, result: {
+          ok: true, restored: msg.name, profile: msg.profile, safetyBackup: '20261217-150001-000-abcdef.yaml',
+        } };
       case 'status-refresh':
         return { type: 'status-result', reqId: msg.reqId, ok: true, publish };
       case 'sync-preview':
@@ -341,6 +362,33 @@ test('settings page initializes and performs provider, preview, probe and diagno
   assert.equal(h.downloads[0].href, 'blob:hermes-test-1');
   assert.match(h.blobs[0].parts.join(''), /Hermes Harness diagnostics/);
   assert.equal(h.elements['message'].getAttribute('data-tone'), 'success');
+
+  // Sync now runs an immediate sync and refreshes history/backups.
+  await h.elements['sync-now-btn'].click();
+  assert.ok(requests.some((r) => r.type === 'sync-now'));
+  assert.match(h.elements['message'].textContent, /同步完成/);
+  assert.match(h.elements['sync-status'].textContent, /newapi/);
+  assert.equal(h.elements['sync-history'].textContent.includes('newapi'), true);
+  assert.equal(h.elements['backup-list'].children.length, 1);
+
+  // Backup restore requires a second confirming click.
+  const backupRow = h.elements['backup-list'].children[0];
+  const restoreBtn = backupRow.children.find((c) => c.tagName === 'BUTTON');
+  assert.ok(restoreBtn);
+  await restoreBtn.click();
+  assert.equal(restoreBtn.textContent, '确认恢复');
+  assert.equal(requests.some((r) => r.type === 'restore-backup'), false);
+  await restoreBtn.click();
+  await waitFor(() => requests.some((r) => r.type === 'restore-backup'), 'restore request');
+  const restoreReq = requests.find((r) => r.type === 'restore-backup');
+  assert.equal(restoreReq.name, '20261217-150000-000-abcdef.yaml');
+  assert.equal(restoreReq.profile, 'cindy');
+  assert.match(h.elements['message'].textContent, /已恢复上次备份/);
+
+  // Clear sync history.
+  await h.elements['clear-history-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'clear-sync-history'), 'clear history');
+  assert.match(h.elements['message'].textContent, /已清空同步历史/);
 
   // Refresh re-runs status refresh and reloads provider/cache state.
   const beforeRefresh = requests.filter((r) => r.type === 'status-refresh').length;
