@@ -695,8 +695,8 @@ function autoMatchCindyProvider(providers, cfg) {
     };
   }
   return {
-    autoProviderId: configured || 'newapi',
-    autoSource: 'fallback',
+    autoProviderId: configured || '',
+    autoSource: configured ? 'fallback' : 'none',
     hermesProvider: hermes.provider,
     hermesProviderSource: hermes.source,
   };
@@ -764,7 +764,18 @@ function resolveEffectiveProvider(override, cfg) {
     if (listed && listed.message) out.message = listed.message;
     return out;
   }
-  const providerId = listed.autoProviderId || 'newapi';
+  const providerId = listed.autoProviderId || '';
+  if (!providerId) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'no-provider-configured',
+      providerId: '',
+      auto: true,
+      autoSource: 'none',
+      hermesProvider: listed.hermesProvider || '',
+    };
+  }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) {
     return { ok: false, error: 'invalid-provider', providerId, auto: true };
   }
@@ -944,6 +955,17 @@ function withProfileWriteLock(task) {
 async function performCindySync() {
   const cfg = readConfig();
   const resolved = resolveEffectiveProvider(undefined, cfg);
+  if (resolved.ok && resolved.skipped) {
+    return {
+      ok: true,
+      skipped: true,
+      changed: false,
+      reason: resolved.reason || 'no-provider-configured',
+      auto: true,
+      autoSource: 'none',
+      hermesProvider: resolved.hermesProvider || '',
+    };
+  }
   if (!resolved.ok) {
     const out = { ok: false, error: resolved.error || 'invalid-provider', auto: !!resolved.auto };
     if (resolved.providerId) out.providerId = resolved.providerId;
@@ -1009,6 +1031,7 @@ async function syncFromCindy() {
   }
   if (!result || typeof result !== 'object') result = { ok: false, error: 'empty-result' };
   result = Object.assign({}, result, { operationId });
+  if (result.ok === true && result.skipped === true) return result;
   if (result.ok !== true) {
     result.structuredError = toStructuredError(result.error || 'sync-failed', result.message || result.error, { operationId });
   }
@@ -1493,36 +1516,42 @@ async function runDiagnostics(params, request) {
   }
 
   const resolvedProvider = resolveEffectiveProvider(undefined, cfg);
-  const providerId = resolvedProvider.ok ? resolvedProvider.providerId : String(cfg.cindyProviderId || 'newapi').trim();
-  let lookup = null;
-  if (resolvedProvider.ok) {
-    try { lookup = readCindyProviderBaseUrl(providerId); }
-    catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: safeErrorMessage(e) }; }
+  const providerSkipped = !!(resolvedProvider.ok && resolvedProvider.skipped);
+  const providerId = resolvedProvider.ok ? resolvedProvider.providerId : String(cfg.cindyProviderId || '').trim();
+  if (providerSkipped) {
+    checks.push({ id: 'cindyProvider', ok: true, value: 'skipped (no Cindy provider configured)' });
+    checks.push({ id: 'sync', ok: true, value: 'skipped (no Cindy provider configured)' });
   } else {
-    lookup = { ok: false, error: resolvedProvider.error || 'provider-not-found', message: resolvedProvider.message };
-  }
-  if (lookup && lookup.ok && lookup.baseUrl) {
-    const count = Array.isArray(lookup.models) ? lookup.models.length : 0;
-    checks.push({ id: 'cindyProvider', ok: true, value: providerId + ' · ' + lookup.baseUrl + ' · ' + count + ' models' });
-  } else {
-    checks.push({
-      id: 'cindyProvider', ok: false, error: (lookup && lookup.error) || 'provider-not-found',
-      message: lookup && lookup.message ? redactSensitiveText(lookup.message) : undefined,
-    });
-  }
-
-  try {
-    const sync = await syncPreview({ providerId: resolvedProvider.ok ? providerId : '', syncScope: cfg.syncScope || 'url' });
-    if (sync && sync.ok) {
-      checks.push({
-        id: 'sync', ok: true,
-        value: 'scope=' + sync.scope + ' changed=' + (sync.changed ? 'yes' : 'no') + ' changes=' + ((sync.changes || []).length),
-      });
+    let lookup = null;
+    if (resolvedProvider.ok) {
+      try { lookup = readCindyProviderBaseUrl(providerId); }
+      catch (e) { lookup = { ok: false, error: 'cindy-provider-read-failed', message: safeErrorMessage(e) }; }
     } else {
-      checks.push({ id: 'sync', ok: false, error: (sync && sync.error) || 'sync-preview-failed' });
+      lookup = { ok: false, error: resolvedProvider.error || 'provider-not-found', message: resolvedProvider.message };
     }
-  } catch (e) {
-    checks.push({ id: 'sync', ok: false, error: short((e && e.message) || e, 200) });
+    if (lookup && lookup.ok && lookup.baseUrl) {
+      const count = Array.isArray(lookup.models) ? lookup.models.length : 0;
+      checks.push({ id: 'cindyProvider', ok: true, value: providerId + ' · ' + lookup.baseUrl + ' · ' + count + ' models' });
+    } else {
+      checks.push({
+        id: 'cindyProvider', ok: false, error: (lookup && lookup.error) || 'provider-not-found',
+        message: lookup && lookup.message ? redactSensitiveText(lookup.message) : undefined,
+      });
+    }
+
+    try {
+      const sync = await syncPreview({ providerId: resolvedProvider.ok ? providerId : '', syncScope: cfg.syncScope || 'url' });
+      if (sync && sync.ok) {
+        checks.push({
+          id: 'sync', ok: true,
+          value: 'scope=' + sync.scope + ' changed=' + (sync.changed ? 'yes' : 'no') + ' changes=' + ((sync.changes || []).length),
+        });
+      } else {
+        checks.push({ id: 'sync', ok: false, error: (sync && sync.error) || 'sync-preview-failed' });
+      }
+    } catch (e) {
+      checks.push({ id: 'sync', ok: false, error: short((e && e.message) || e, 200) });
+    }
   }
 
   try {

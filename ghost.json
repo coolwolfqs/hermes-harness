@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.18.0",
+  "version": "1.18.1",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.18.0：相较 1.17.2，将首次未配置 profile 时的默认值改为自动探测（paths.detectDefaultProfile：存在 cindy profile 时沿用 cindy，否则默认选 default），新装机无需手工创建 cindy profile 即可直接接入；已保存设置与 HERMES_PROFILE 环境变量优先级不变。同步更新四语言设置说明与单元测试。",
+  "releaseNotes": "1.18.1：相较 1.18.0，修复两处 Windows 同步与诊断根因：（1）node/paths.cjs 的 hermesHome() 在未设置 HERMES_HOME 的 Windows 上自动识别 Hermes 实际配置目录 %LOCALAPPDATA%\\hermes（解决找不到 config.yaml 与 model.provider 的问题）；（2）node/worker.cjs 去掉未配置供应商时硬编码回退 \"newapi\" 的逻辑，无可用 Cindy 供应商时返回 ok:true / skipped:true 且不再向 sync-history.json 刷报错。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

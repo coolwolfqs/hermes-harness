@@ -100,14 +100,24 @@ function modelCacheFilePath(options) {
   return path.join(path.dirname(settingsFilePath(options)), 'model-cache.json');
 }
 
-/** Hermes home root (respects HERMES_HOME when absolute; otherwise ~/.hermes). */
+/** Hermes home root (respects HERMES_HOME; on Windows prefers %LOCALAPPDATA%\hermes when ~/.hermes is absent). */
 function hermesHome(options) {
   if (options && options.hermesHome) return options.hermesHome;
   const env = envOf(options);
   if (typeof env.HERMES_HOME === 'string' && path.isAbsolute(env.HERMES_HOME.trim())) {
     return env.HERMES_HOME.trim();
   }
-  return path.join(homeDir(options), '.hermes');
+  const home = homeDir(options);
+  const dotHome = path.join(home, '.hermes');
+  if (platformOf(options) === 'win32') {
+    const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const winHome = path.join(localAppData, 'hermes');
+    if (fs.existsSync(path.join(dotHome, 'config.yaml'))) return dotHome;
+    if (fs.existsSync(path.join(winHome, 'config.yaml'))) return winHome;
+    if (fs.existsSync(dotHome)) return dotHome;
+    if (fs.existsSync(winHome)) return winHome;
+  }
+  return dotHome;
 }
 
 function profileDir(profile, options) {

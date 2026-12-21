@@ -104,3 +104,34 @@ test('detectDefaultProfile prefers cindy when present and falls back to default'
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('hermesHome detects Windows LOCALAPPDATA/hermes when ~/.hermes is absent', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-win-home-'));
+  try {
+    const localAppData = path.join(home, 'AppData', 'Local');
+    const winHome = path.join(localAppData, 'hermes');
+    const dotHome = path.join(home, '.hermes');
+    fs.mkdirSync(winHome, { recursive: true });
+    fs.writeFileSync(path.join(winHome, 'config.yaml'), 'model: {}\n');
+
+    assert.equal(
+      paths.hermesHome({ home, platform: 'win32', env: { LOCALAPPDATA: localAppData } }),
+      winHome,
+    );
+    // When ~/.hermes/config.yaml exists, keep ~/.hermes.
+    fs.mkdirSync(dotHome, { recursive: true });
+    fs.writeFileSync(path.join(dotHome, 'config.yaml'), 'model: {}\n');
+    assert.equal(
+      paths.hermesHome({ home, platform: 'win32', env: { LOCALAPPDATA: localAppData } }),
+      dotHome,
+    );
+    // Explicit HERMES_HOME always wins.
+    const explicit = path.join(home, 'custom-hermes');
+    assert.equal(
+      paths.hermesHome({ home, platform: 'win32', env: { LOCALAPPDATA: localAppData, HERMES_HOME: explicit } }),
+      explicit,
+    );
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
