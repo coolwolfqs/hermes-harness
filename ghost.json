@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.18.3",
+  "version": "1.18.4",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.18.3：相较 1.18.2，补齐 syncPreview() 对 skipped（no-provider-configured）分支的处理：当 Cindy 尚未配置任何自定义供应商时，点击“预览同步”不再报错 provider-not-found，而是明确提示已跳过且无需修改（同步更新四语言提示与单元测试）。",
+  "releaseNotes": "1.18.4：相较 1.18.3，在 worker status 中新增 hostLabel 与 targetLabel，并在发布到 Cindy 的 models[].group / models[].description 中自动附加本机主机名与 profile（SSH 为远端主机名、HTTP 为 host），便于多机场景区分模型来源；不污染磁盘 model-cache.json。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

@@ -1,6 +1,6 @@
 {
   "name": "cindy-hermes-harness",
-  "version": "1.18.3",
+  "version": "1.18.4",
   "private": true,
   "description": "Hermes Agent harness plugin for Cindy",
   "scripts": {

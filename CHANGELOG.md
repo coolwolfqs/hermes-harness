@@ -1,6 +1,15 @@
 # Changelog
 
-本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前标记为稳定版的版本是 **`1.18.3`**。
+本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新预发/发布版本是 **`1.18.4`**（上一稳定版 `1.18.3`）。
+
+## `1.18.4`
+
+- 发布日期：2026-12-21
+- Git 标签：`v1.18.4`
+- 主要变更：
+  - `node/worker.cjs` 新增 `resolveHostLabel` 与 `resolveTargetLabel`，在 `status` RPC 返回中附加 `hostLabel` 与 `targetLabel`（`local` 为本机主机名 + profile、`ssh` 为远端主机名 + profile、`http` 为 URL host，不含用户名/凭证）
+  - `main.js` 新增 `decoratePublishedModels`，在 `PUT /harnesses` 上报时自动为 `models[].group` 与 `models[].description` 附加 `targetLabel`（保留原有内容、限 200 字），不污染磁盘 `model-cache.json`
+  - 补充 2 条单元测试并归档双机 Hermes 延迟复测诊断日志
 
 ## `1.18.3` — Stable（稳定版）
 
