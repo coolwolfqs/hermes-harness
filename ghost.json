@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.14.1",
+  "version": "1.15.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.14.1：相较 1.14.0，补收 1.14.0 最终汇总报告与跨平台迭代规划文档（含已完成项与待补 Windows 真机回归状态），无运行代码变更；发布前已通过全量 verify 与 release-check。",
+  "releaseNotes": "1.15.0：相较 1.14.1，新增发布暂存脚本 scripts/stage-release.cjs 与 npm run stage（自动排除 test/、.git/、node_modules/、隐藏文件与 *.cindy 并执行 release-check --package-dir）；引入脱敏 operationId 与 relatedSync 摘要打通同步历史与体检历史，并在设置页四语言体检详情中展示关联同步摘要；在 node/error-codes.cjs 新增 ACP/HTTP/worker 错误到 { code, message, suggestion, retryable } 的统一映射；完成 Hermes v1.0.7 ACP 能力核验并为 HTTP 模式新增 /v1/capabilities 能力驱动探测与 SSE 未知事件/畸形 JSON/断流测试。全量 92 项测试与 release-check 通过。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
