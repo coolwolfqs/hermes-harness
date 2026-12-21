@@ -696,23 +696,65 @@ function start() {
     }
   }
 
+  async function probeRemoteCapabilities() {
+    const defaults = {
+      agentCapabilities: {
+        loadSession: true,
+        promptCapabilities: { image: true },
+        sessionCapabilities: {
+          fork: {},
+          list: {},
+          resume: {},
+        },
+      },
+      agentInfo: { name: 'hermes-agent-http', version: '1.0.0' },
+    };
+    try {
+      const res = await bridgeFetch('/v1/capabilities', { method: 'GET' }, { timeoutMs: 3000 });
+      if (!res || !res.ok) return defaults;
+      const body = await res.json();
+      if (!body || typeof body !== 'object') return defaults;
+      const remoteCaps = (body.agentCapabilities && typeof body.agentCapabilities === 'object')
+        ? body.agentCapabilities : body;
+      if (typeof remoteCaps.loadSession === 'boolean') {
+        defaults.agentCapabilities.loadSession = remoteCaps.loadSession;
+      }
+      if (remoteCaps.promptCapabilities && typeof remoteCaps.promptCapabilities === 'object') {
+        defaults.agentCapabilities.promptCapabilities = Object.assign(
+          {},
+          defaults.agentCapabilities.promptCapabilities,
+          remoteCaps.promptCapabilities,
+        );
+      }
+      if (remoteCaps.sessionCapabilities && typeof remoteCaps.sessionCapabilities === 'object') {
+        const sc = {};
+        for (const key of ['fork', 'list', 'resume']) {
+          if (remoteCaps.sessionCapabilities[key] === false) continue;
+          sc[key] = (remoteCaps.sessionCapabilities[key] && typeof remoteCaps.sessionCapabilities[key] === 'object')
+            ? remoteCaps.sessionCapabilities[key] : {};
+        }
+        defaults.agentCapabilities.sessionCapabilities = sc;
+      }
+      if (typeof body.version === 'string' && body.version.trim()) {
+        defaults.agentInfo.version = body.version.trim().slice(0, 64);
+      }
+    } catch {
+      /* fallback to conservative defaults */
+    }
+    return defaults;
+  }
+
   async function handleRequest(method, params, msg) {
     switch (method) {
-      case 'initialize':
+      case 'initialize': {
+        const probed = await probeRemoteCapabilities();
         return {
           protocolVersion: (params && typeof params.protocolVersion === 'number') ? params.protocolVersion : 1,
-          agentCapabilities: {
-            loadSession: true,
-            promptCapabilities: { image: true },
-            sessionCapabilities: {
-              fork: {},
-              list: {},
-              resume: {},
-            },
-          },
+          agentCapabilities: probed.agentCapabilities,
           authMethods: [],
-          agentInfo: { name: 'hermes-agent-http', version: '1.0.0' },
+          agentInfo: probed.agentInfo,
         };
+      }
       case 'session/new': {
         const sessionId = await startRemoteSession();
         const state = getSession(sessionId);
