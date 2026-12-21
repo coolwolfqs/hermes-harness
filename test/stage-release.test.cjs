@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { shouldExclude, stageRelease } = require('../scripts/stage-release.cjs');
+const { validateTarget, buildRemoteCommand } = require('../scripts/remote-verify.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -79,7 +80,18 @@ test('stage-release produces a verified clean package for the repository', () =>
     assert.ok(!files.some((f) => f === 'test' || f.startsWith('test/')));
     assert.ok(!files.some((f) => f === '.git' || f.startsWith('.git/')));
     assert.ok(!files.some((f) => f.endsWith('.cindy')));
+    assert.ok(!files.some((f) => path.basename(f).startsWith('._')));
   } finally {
     fs.rmSync(res.outDir, { recursive: true, force: true });
   }
+});
+
+test('remote-verify validates SSH targets and cleans up remote temp dir', () => {
+  assert.equal(validateTarget('root@10.1.1.55'), 'root@10.1.1.55');
+  assert.equal(validateTarget('user@[::1]'), 'user@[::1]');
+  assert.throws(() => validateTarget('-oProxyCommand=bad'), /Invalid SSH target/);
+  assert.throws(() => validateTarget('root@host;id'), /Invalid SSH target/);
+  const cmd = buildRemoteCommand('/tmp/hermes-harness-verify-abc123');
+  assert.ok(cmd.includes("find '/tmp/hermes-harness-verify-abc123' -name '._*' -delete"));
+  assert.ok(cmd.includes("rm -rf '/tmp/hermes-harness-verify-abc123'"));
 });

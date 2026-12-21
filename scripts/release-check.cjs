@@ -175,6 +175,8 @@ if (pkgDirArg >= 0) {
     const entries = fs.readdirSync(dir);
     check(!entries.includes('test') && !entries.includes('.git'), 'release package must not contain test/ or .git/');
     check(!entries.some((name) => name.endsWith('.cindy')), 'release package must not contain nested .cindy archive');
+    const appleDouble = collectFiles(dir, /^\._/, []);
+    check(appleDouble.length === 0, 'release package must not contain ._* AppleDouble files: ' + appleDouble.map((f) => path.relative(dir, f)).join(', '));
     for (const required of ['ghost.json', 'main.js', 'settings.html', 'settings.js', 'hermes-acp.js', 'assets/icon.png', 'locales/en.json', 'README.md']) {
       check(fs.existsSync(path.join(dir, required)), 'release package missing ' + required);
     }
