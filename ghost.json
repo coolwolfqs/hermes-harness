@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.17.2",
+  "version": "1.18.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.17.2：相较 1.17.1，修复两处 Windows 真机生产 bug：（1）node/process.cjs 通过 cmd.exe /d /s /c 调用 .cmd/.bat shim 时补齐外层双引号（\"\"cmd\" \"arg\"\"），解决 cmd.exe /s 剥离引号导致执行失败或超时；（2）node/paths.cjs 解析 CINDY_DATA_DIR 时按目标平台分隔符（win32 用 ;，POSIX 用 :）而非宿主 path.delimiter。",
+  "releaseNotes": "1.18.0：相较 1.17.2，将首次未配置 profile 时的默认值改为自动探测（paths.detectDefaultProfile：存在 cindy profile 时沿用 cindy，否则默认选 default），新装机无需手工创建 cindy profile 即可直接接入；已保存设置与 HERMES_PROFILE 环境变量优先级不变。同步更新四语言设置说明与单元测试。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

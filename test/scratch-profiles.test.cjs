@@ -73,3 +73,34 @@ test('remote workspace strips platforms block and cleans only stale scratch dirs
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('detectDefaultProfile prefers cindy when present and falls back to default', () => {
+  const config = require('../node/config.cjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-detect-prof-'));
+  try {
+    const settings = path.join(home, 'settings.json');
+    const hermesHome = path.join(home, '.hermes');
+    fs.mkdirSync(hermesHome, { recursive: true });
+    fs.writeFileSync(path.join(hermesHome, 'config.yaml'), 'model: root\n');
+
+    // No cindy profile -> falls back to default.
+    assert.equal(paths.detectDefaultProfile({ home, env: { HOME: home } }), 'default');
+    assert.equal(config.readConfig({ home, settingsFile: settings, env: { HOME: home } }).profile, 'default');
+
+    // Explicit env overrides auto-detect.
+    assert.equal(config.readConfig({ home, settingsFile: settings, env: { HOME: home, HERMES_PROFILE: 'work' } }).profile, 'work');
+
+    // With cindy profile present -> prefers cindy.
+    const cindyDir = path.join(hermesHome, 'profiles', 'cindy');
+    fs.mkdirSync(cindyDir, { recursive: true });
+    fs.writeFileSync(path.join(cindyDir, 'config.yaml'), 'model: cindy\n');
+    assert.equal(paths.detectDefaultProfile({ home, env: { HOME: home } }), 'cindy');
+    assert.equal(config.readConfig({ home, settingsFile: settings, env: { HOME: home } }).profile, 'cindy');
+
+    // Explicitly saved profile always wins over auto-detect.
+    config.writeConfig({ mode: 'local', profile: 'default' }, { settingsFile: settings });
+    assert.equal(config.readConfig({ home, settingsFile: settings, env: { HOME: home } }).profile, 'default');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

@@ -107,7 +107,7 @@ function spawnWorker(env) {
 test('config defaults, environment fallback, validation and persistence', () => {
   const dir = tempDir();
   const file = path.join(dir, 'settings.json');
-  const cfg = config.readConfig({ settingsFile: file, env: {} });
+  const cfg = config.readConfig({ home: dir, settingsFile: file, env: {} });
   assert.deepEqual(cfg, config.DEFAULTS);
   assert.equal(cfg.sshHost, '');
   assert.equal(cfg.sshCwd, '');
@@ -178,7 +178,7 @@ test('worker status and config read/write without reading Hermes .env', async ()
   try {
     const initial = await worker.call('getConfig');
     assert.equal(initial.result.mode, 'local');
-    assert.equal(initial.result.profile, 'cindy');
+    assert.equal(initial.result.profile, 'default');
 
     const invalid = await worker.call('setConfig', { mode: 'local', profile: 'bad name', hermesPath: '', sshHost: 'root@h', sshCwd: '/root', baseUrl: '', allowInsecureHttp: false });
     assert.equal(invalid.result.ok, false);

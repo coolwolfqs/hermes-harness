@@ -247,6 +247,15 @@ function listHermesProfiles(options) {
   return out;
 }
 
+/**
+ * Auto-detect the initial Hermes profile when no explicit profile is configured.
+ * Prefer "cindy" when its config exists; otherwise fall back to "default".
+ */
+function detectDefaultProfile(options) {
+  if (fs.existsSync(profileConfigPath('cindy', options))) return 'cindy';
+  return 'default';
+}
+
 module.exports = {
   homeDir,
   pluginDataDir,
@@ -264,4 +273,5 @@ module.exports = {
   SCRATCH_PROFILE_RE,
   isScratchProfileName,
   listHermesProfiles,
+  detectDefaultProfile,
 };

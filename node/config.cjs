@@ -17,7 +17,7 @@ const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const DEFAULTS = Object.freeze({
   mode: 'local',
-  profile: 'cindy',
+  profile: 'default',
   hermesPath: '',
   sshHost: '',
   sshCwd: '',
@@ -211,7 +211,13 @@ function readSaved(options) {
 /** Effective configuration: saved settings first, then legacy environment, then defaults. */
 function readConfig(options) {
   const env = (options && options.env) || process.env;
-  return Object.assign({}, DEFAULTS, envDefaults(env), readSaved(options));
+  const envCfg = envDefaults(env);
+  const saved = readSaved(options);
+  const defaults = Object.assign({}, DEFAULTS);
+  if (!('profile' in saved) && !('profile' in envCfg)) {
+    defaults.profile = paths.detectDefaultProfile({ home: options && options.home, env });
+  }
+  return Object.assign(defaults, envCfg, saved);
 }
 
 /** Validate a full configuration object from the settings page. */

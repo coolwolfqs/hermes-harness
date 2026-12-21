@@ -78,7 +78,7 @@ test('corrupted local state files recover to safe defaults and rewrite valid sta
   const dir = tempDir();
   const settingsFile = path.join(dir, 'settings.json');
   fs.writeFileSync(settingsFile, '{broken json');
-  const cfg = config.readConfig({ settingsFile, env: {} });
+  const cfg = config.readConfig({ home: dir, settingsFile, env: {} });
   assert.deepEqual(cfg, config.DEFAULTS);
 
   const historyFile = path.join(dir, 'sync-history.json');
