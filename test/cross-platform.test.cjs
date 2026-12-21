@@ -20,7 +20,7 @@ test('Windows command shims route through cmd.exe only on win32', () => {
   });
   assert.equal(spec.command, 'C:\\Windows\\System32\\cmd.exe');
   assert.deepEqual(spec.args.slice(0, 3), ['/d', '/s', '/c']);
-  assert.match(spec.args[3], /^"C:\\Users\\me\\AppData\\Roaming\\npm\\hermes\.cmd" "-p" "cindy" "acp"$/);
+  assert.match(spec.args[3], /^""C:\\Users\\me\\AppData\\Roaming\\npm\\hermes\.cmd" "-p" "cindy" "acp""$/);
   assert.equal(spec.options.windowsVerbatimArguments, true);
   assert.equal(spec.options.platform, undefined);
 

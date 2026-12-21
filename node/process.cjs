@@ -31,7 +31,7 @@ function commandSpec(command, args, options) {
   }
   const env = opts.env || process.env;
   const comspec = env.ComSpec || env.COMSPEC || 'cmd.exe';
-  const line = [cmd].concat(list).map(quoteWindowsArg).join(' ');
+  const line = '"' + [cmd].concat(list).map(quoteWindowsArg).join(' ') + '"';
   return {
     command: comspec,
     args: ['/d', '/s', '/c', line],

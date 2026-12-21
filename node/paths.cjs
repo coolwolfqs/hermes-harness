@@ -172,7 +172,8 @@ function cindyDataDirs(options) {
   const home = homeDir(options);
   const dirs = [];
   if (typeof env.CINDY_DATA_DIR === 'string' && env.CINDY_DATA_DIR.trim()) {
-    for (const part of env.CINDY_DATA_DIR.split(path.delimiter)) {
+    const delimiter = platform === 'win32' ? ';' : ':';
+    for (const part of env.CINDY_DATA_DIR.split(delimiter)) {
       if (part.trim()) dirs.push(part.trim());
     }
   }
