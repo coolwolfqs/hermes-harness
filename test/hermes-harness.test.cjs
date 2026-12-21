@@ -2937,3 +2937,88 @@ test('worker profile override updates provider auto-match and preview for unsave
     worker.stop();
   }
 });
+
+test('logic page labels published models with host and profile metadata', async () => {
+  const vm = require('node:vm');
+  const putBodies = [];
+  class FakeBroadcastChannel {
+    constructor() { this.name = 'hermes-harness'; }
+    postMessage() {}
+    close() {}
+  }
+  const sourceModels = [
+    { id: 'm1', name: 'Model One' },
+    { id: 'm2', name: 'Model Two', group: 'CustomGroup', description: 'Existing desc' },
+  ];
+  const context = {
+    console,
+    Date,
+    Math,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    BroadcastChannel: FakeBroadcastChannel,
+    cindy: {
+      node: {
+        async request(req) {
+          if (req.method === 'status') {
+            return {
+              ok: true,
+              result: {
+                ok: true,
+                output: 'Hermes Agent v1.0.8',
+                mode: 'local',
+                hostLabel: 'MyHost',
+                targetLabel: 'MyHost · cindy',
+              },
+            };
+          }
+          if (req.method === 'models') return { ok: true, result: sourceModels };
+          if (req.method === 'http/configure') return { ok: true, result: { ok: false, active: false } };
+          if (req.method === 'syncFromCindy') return { ok: true, result: { ok: true, skipped: true } };
+          return { ok: false, message: 'unknown' };
+        },
+      },
+      onHostMessage() {},
+      async send() {},
+    },
+    async fetch(url, opts) {
+      if (url === '/harnesses' && opts && opts.method === 'PUT') {
+        putBodies.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, async text() { return ''; } };
+      }
+      return { ok: true, status: 200, async text() { return ''; } };
+    },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8'), context, { filename: 'main.js' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.ok(putBodies.length >= 1);
+  const published = putBodies[0].harnesses[0].models;
+  assert.equal(published.length, 2);
+  assert.equal(published[0].group, 'MyHost · cindy');
+  assert.equal(published[0].description, 'MyHost · cindy');
+  assert.equal(published[1].group, 'MyHost · cindy · CustomGroup');
+  assert.equal(published[1].description, 'MyHost · cindy · Existing desc');
+  assert.equal(sourceModels[0].group, undefined);
+});
+
+test('worker status includes hostLabel and targetLabel for local mode', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const bin = fakeHermes(path.join(dir, 'hermes'), path.join(dir, 'hermes.log'));
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: bin });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const res = await worker.call('status', {});
+    assert.equal(res.result.ok, true);
+    const expectedHost = String(os.hostname() || '').trim().replace(/\.local$/i, '');
+    assert.equal(res.result.hostLabel, expectedHost);
+    assert.equal(res.result.targetLabel, expectedHost + ' · work');
+  } finally {
+    worker.stop();
+  }
+});

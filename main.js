@@ -152,6 +152,23 @@ function publishHarness(force) {
   return run;
 }
 
+function decoratePublishedModels(models, st) {
+  if (!Array.isArray(models) || !models.length) return models;
+  const label = String((st && (st.targetLabel || st.hostLabel || st.target)) || '').trim().slice(0, 120);
+  if (!label) return models;
+  return models.map((m) => {
+    if (!m || typeof m !== 'object') return m;
+    const out = Object.assign({}, m);
+    const existingGroup = typeof out.group === 'string' ? out.group.trim() : '';
+    if (!existingGroup) out.group = label;
+    else if (!existingGroup.includes(label)) out.group = (label + ' · ' + existingGroup).slice(0, 200);
+    const existingDesc = typeof out.description === 'string' ? out.description.trim() : '';
+    if (!existingDesc) out.description = label;
+    else if (!existingDesc.includes(label)) out.description = (label + ' · ' + existingDesc).slice(0, 200);
+    return out;
+  });
+}
+
 async function doPublish(force) {
   if (!force && Date.now() - lastPublish < 10 * 60 * 1000) return { skipped: true };
   lastPublish = Date.now();
@@ -170,7 +187,9 @@ async function doPublish(force) {
     const v = /v(\d+\.\d+\.\d+)/.exec(st.output || '');
     if (v) entry.version = v[1];
     const models = await cindy.node.request({ method: 'models', params: {} });
-    if (models.ok && Array.isArray(models.result) && models.result.length) entry.models = models.result;
+    if (models.ok && Array.isArray(models.result) && models.result.length) {
+      entry.models = decoratePublishedModels(models.result, st);
+    }
   }
   let modelCache = null;
   try {

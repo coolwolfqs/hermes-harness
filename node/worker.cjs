@@ -2,6 +2,7 @@
 
 const readline = require('node:readline');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
@@ -263,6 +264,28 @@ async function httpStatus(cfg, token) {
 
 function localProfileArgs(profile) {
   return profile && profile !== 'default' ? ['-p', profile] : [];
+}
+
+function resolveHostLabel(cfg) {
+  if (!cfg || typeof cfg !== 'object') return '';
+  if (cfg.mode === 'ssh') {
+    const raw = String(cfg.sshHost || '').trim();
+    const host = raw.includes('@') ? raw.split('@').pop() : raw;
+    return short(host, 64);
+  }
+  if (cfg.mode === 'http' && cfg.baseUrl) {
+    try { return short(new URL(cfg.baseUrl).host, 64); } catch { return ''; }
+  }
+  return short(String(os.hostname() || '').trim().replace(/\.local$/i, ''), 64);
+}
+
+function resolveTargetLabel(cfg, hostLabel) {
+  const host = String(hostLabel || '').trim();
+  if (!cfg || typeof cfg !== 'object') return host;
+  if (cfg.mode === 'http') return host || 'http';
+  const profile = String(cfg.mode === 'ssh' ? (cfg.sshProfile || 'default') : (cfg.profile || 'default')).trim();
+  if (host && profile) return short(host + ' · ' + profile, 120);
+  return short(host || profile, 120);
 }
 
 async function checkStatus(cfg, request) {
@@ -1637,14 +1660,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (req.method === 'status') {
     const cfg = readConfig();
     scheduleModelRefresh(cfg);
-    checkStatus(cfg, req).then((result) => reply({
-      jsonrpc: '2.0', id,
-      result: Object.assign({}, result, {
-        modelCache: Object.assign(modelCache.statusFor(cfg), {
-          refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+    checkStatus(cfg, req).then((result) => {
+      const hostLabel = resolveHostLabel(cfg);
+      const targetLabel = resolveTargetLabel(cfg, hostLabel);
+      reply({
+        jsonrpc: '2.0', id,
+        result: Object.assign({}, result, {
+          hostLabel,
+          targetLabel,
+          modelCache: Object.assign(modelCache.statusFor(cfg), {
+            refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+          }),
         }),
-      }),
-    }), (e) => fail(-32000, safeErrorMessage(e, 300)));
+      });
+    }, (e) => fail(-32000, safeErrorMessage(e, 300)));
     return;
   }
   if (req.method === 'models') {
