@@ -7,6 +7,7 @@
     "test": "node scripts/verify.cjs --tests-only",
     "check": "node scripts/verify.cjs --check-only",
     "verify": "node scripts/verify.cjs && node scripts/release-check.cjs",
-    "release-check": "node scripts/release-check.cjs"
+    "release-check": "node scripts/release-check.cjs",
+    "stage": "node scripts/stage-release.cjs"
   }
 }
