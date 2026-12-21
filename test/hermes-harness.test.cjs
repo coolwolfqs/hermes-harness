@@ -2857,11 +2857,11 @@ test('worker auto-matches Cindy provider from Hermes profile provider and falls 
     assert.equal(byName.result.autoProviderId, 'cc-local');
     assert.equal(byName.result.autoSource, 'hermes-profile');
 
-    // No Hermes match and no explicit config -> default newapi fallback.
+    // No Hermes match and no explicit config -> neutral first-provider fallback.
     fs.writeFileSync(profileFile, 'model:\n  provider: unknown-provider\n');
     const fallback = await worker.call('listCindyProviders', {});
-    assert.equal(fallback.result.autoProviderId, 'newapi');
-    assert.equal(fallback.result.autoSource, 'default-newapi');
+    assert.equal(fallback.result.autoProviderId, fallback.result.providers[0].id);
+    assert.equal(fallback.result.autoSource, 'first-provider');
 
     // Explicit configured provider is respected when Hermes profile has no match.
     config.writeConfig(Object.assign({}, baseCfg.config, { cindyProviderId: 'cc-local' }), { settingsFile: settings });

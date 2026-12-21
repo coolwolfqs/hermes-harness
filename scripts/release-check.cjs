@@ -166,6 +166,15 @@ const cssText = stripComments(settingsSource);
 check(!/https?:\/\/[^'"\s]+@/.test(cssText), 'settings source contains URL credentials');
 check(!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(cssText), 'settings source contains private key');
 
+// Generic-product hygiene: production source must not hardcode personal vendors, domains or LAN IPs.
+const personalHardcodePattern = /\bnewapi\b|m\.7mars\.com|10\.1\.1\.\d+|\bdraco\b/i;
+for (const file of sourceFiles) {
+  const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+  if (rel.startsWith('test/') || rel.startsWith('scripts/')) continue;
+  const text = stripComments(fs.readFileSync(file, 'utf8'));
+  check(!personalHardcodePattern.test(text), 'production source contains personal/vendor hardcode: ' + rel);
+}
+
 // Optional staged release directory check.
 const pkgDirArg = process.argv.indexOf('--package-dir');
 if (pkgDirArg >= 0) {

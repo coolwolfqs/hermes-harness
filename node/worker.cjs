@@ -685,11 +685,11 @@ function autoMatchCindyProvider(providers, cfg) {
       return { autoProviderId: configuredMatch.id, autoSource: 'configured', hermesProvider: hermes.provider, hermesProviderSource: hermes.source };
     }
   }
-  const fallback = valid.find((p) => p.id === 'newapi') || valid[0];
+  const fallback = valid[0];
   if (fallback) {
     return {
       autoProviderId: fallback.id,
-      autoSource: fallback.id === 'newapi' ? 'default-newapi' : 'first-provider',
+      autoSource: 'first-provider',
       hermesProvider: hermes.provider,
       hermesProviderSource: hermes.source,
     };
@@ -1060,7 +1060,7 @@ async function syncFromCindy() {
 
 async function performSyncProvider(params) {
   const cfg = readConfig();
-  const providerId = String((params && params.providerId) || cfg.cindyProviderId || 'newapi').trim();
+  const providerId = String((params && params.providerId) || cfg.cindyProviderId || '').trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(providerId)) return { ok: false, error: 'invalid-provider' };
   const baseUrl = normalizeBaseUrl(params && params.baseUrl);
   if (!baseUrl) return { ok: false, error: 'invalid-base-url' };

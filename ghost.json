@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.18.1",
+  "version": "1.18.2",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.18.1：相较 1.18.0，修复两处 Windows 同步与诊断根因：（1）node/paths.cjs 的 hermesHome() 在未设置 HERMES_HOME 的 Windows 上自动识别 Hermes 实际配置目录 %LOCALAPPDATA%\\hermes（解决找不到 config.yaml 与 model.provider 的问题）；（2）node/worker.cjs 去掉未配置供应商时硬编码回退 \"newapi\" 的逻辑，无可用 Cindy 供应商时返回 ok:true / skipped:true 且不再向 sync-history.json 刷报错。",
+  "releaseNotes": "1.18.2：相较 1.18.1，全面清理生产源码与四语言文档中的个人渠道/域名/内网 IP 硬编码：移除 worker.cjs 对 newapi 的优先回退与 performSyncProvider 兜底默认值，统一按 Hermes 匹配 → 显式配置 → 首个有效供应商（first-provider）中立策略；设置页 placeholder 改为 https://hermes.example.com；四语言 README 示例地址改为通用示例域名与 RFC 5737 文档 IP；并在 release-check.cjs 新增生产源码硬编码门禁。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
