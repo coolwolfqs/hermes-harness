@@ -2477,7 +2477,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(diag.result.checks.find((c) => c.id === 'modelDiscovery').value, '1 models');
     assert.equal(diag.result.remoteWorkspace.supported, true);
     assert.match(diag.result.report, /^Hermes Harness diagnostics\n/);
-    assert.match(diag.result.report, /pluginVersion: 1\.14\.0/);
+    assert.ok(diag.result.report.includes('pluginVersion: ' + require('../ghost.json').version));
     assert.match(diag.result.report, /- \[OK\] profileConfig:/);
     assert.match(diag.result.report, /- \[OK\] cindyProvider: newapi/);
     assert.ok(!diag.result.report.includes('identity'));
