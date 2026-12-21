@@ -1012,8 +1012,13 @@ test('hermes-acp remote workspace uses isolated profile, empty cwd and keeps Cin
     assert.equal(forkMsg.params.cwd, path.join(scratchHome, 'cwd'));
     assert.equal(forkMsg.params.mcpServers.length, 2);
   } finally {
+    const exited = new Promise((resolve) => {
+      if (entry.child.exitCode !== null || entry.child.signalCode !== null) { resolve(); return; }
+      const timer = setTimeout(() => { try { entry.child.kill(); } catch { /* ignore */ } resolve(); }, 3000);
+      entry.child.once('close', () => { clearTimeout(timer); resolve(); });
+    });
     entry.child.stdin.end();
-    entry.child.kill();
+    await exited;
   }
   await new Promise((resolve) => setTimeout(resolve, 150));
   if (scratchHome) assert.equal(fs.existsSync(scratchHome), false);
@@ -1988,7 +1993,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     fs.writeFileSync(state, 'FAIL');
     // Make the cache fresh again so a failed forced refresh is the only reason for the error.
     modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }], { modelCacheFile: cacheFile, now: Date.now() });
-    const failed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: bin } });
+    const failed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: binPath } });
     assert.equal(failed.result.ok, false);
     assert.equal(failed.result.error, 'no-models-discovered');
     assert.deepEqual(failed.result.models, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }]);
