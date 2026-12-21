@@ -31,6 +31,12 @@ function cleanText(value, max) {
   return redactSensitiveText(value).trim().slice(0, max || MAX_TEXT);
 }
 
+function cleanId(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9._-]{1,64}$/.test(trimmed) ? trimmed : '';
+}
+
 function sanitizeEntry(entry) {
   const input = entry && typeof entry === 'object' ? entry : {};
   const out = {
@@ -49,6 +55,8 @@ function sanitizeEntry(entry) {
     baseUrl: cleanText(input.baseUrl, 300),
     error: cleanText(input.error, MAX_TEXT),
   };
+  const opId = cleanId(input.operationId);
+  if (opId) out.operationId = opId;
   if (typeof input.durationMs === 'number' && Number.isFinite(input.durationMs) && input.durationMs >= 0) {
     out.durationMs = Math.min(Math.floor(input.durationMs), 600000);
   }

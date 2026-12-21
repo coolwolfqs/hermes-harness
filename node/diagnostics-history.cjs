@@ -22,10 +22,32 @@ function clean(value, max) {
   return redactSensitiveText(typeof value === 'string' ? value : String(value == null ? '' : value)).trim().slice(0, max || 200);
 }
 
+function cleanId(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9._-]{1,64}$/.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeRelatedSync(value) {
+  if (!value || typeof value !== 'object') return null;
+  const opId = cleanId(value.operationId);
+  if (!opId && typeof value.at !== 'number') return null;
+  const out = {
+    ok: value.ok === true,
+    providerId: clean(value.providerId || '', 64),
+    scope: clean(value.scope || '', 16),
+    changed: value.changed === true,
+    error: clean(value.error || '', 200),
+  };
+  if (opId) out.operationId = opId;
+  if (typeof value.at === 'number' && Number.isFinite(value.at)) out.at = value.at;
+  return out;
+}
+
 function sanitize(entry) {
   const input = entry && typeof entry === 'object' ? entry : {};
   const report = clean(input.report || '', MAX_REPORT_BYTES);
-  return {
+  const out = {
     at: typeof input.at === 'number' && Number.isFinite(input.at) ? input.at : Date.now(),
     ok: input.ok === true,
     mode: clean(input.mode || '', 16),
@@ -36,6 +58,16 @@ function sanitize(entry) {
     error: clean(input.error || '', 200),
     report,
   };
+  const opId = cleanId(input.operationId);
+  if (opId) out.operationId = opId;
+  const relatedSyncId = cleanId(input.relatedSyncId);
+  if (relatedSyncId) out.relatedSyncId = relatedSyncId;
+  const relatedSync = sanitizeRelatedSync(input.relatedSync);
+  if (relatedSync) {
+    out.relatedSync = relatedSync;
+    if (!out.relatedSyncId && relatedSync.operationId) out.relatedSyncId = relatedSync.operationId;
+  }
+  return out;
 }
 
 function read(options) {

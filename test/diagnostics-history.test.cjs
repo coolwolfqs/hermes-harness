@@ -40,3 +40,39 @@ test('diagnostics history keeps 10 newest redacted records and clears safely', (
   assert.equal(cleared.ok, true);
   assert.deepEqual(history.list({ historyFile: file }), []);
 });
+
+test('diagnostics history preserves safe operationId and redacted relatedSync summary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-diag-link-'));
+  const file = path.join(dir, 'diagnostics-history.json');
+  history.record({
+    at: 1800000001000,
+    ok: false,
+    mode: 'local',
+    operationId: 'diag-0123456789ab',
+    relatedSync: {
+      operationId: 'sync-fedcba987654',
+      at: 1800000000500,
+      ok: false,
+      providerId: 'newapi',
+      scope: 'url',
+      changed: false,
+      error: 'Bearer leak-sync-token',
+    },
+    report: 'Hermes Harness diagnostics\nmode: local\n',
+  }, { historyFile: file });
+  history.record({
+    at: 1800000002000,
+    ok: true,
+    mode: 'local',
+    operationId: 'bad id with spaces',
+    relatedSyncId: '../etc/passwd',
+    report: 'ok',
+  }, { historyFile: file });
+  const entries = history.list({ historyFile: file });
+  assert.equal(entries[0].operationId, undefined);
+  assert.equal(entries[0].relatedSyncId, undefined);
+  assert.equal(entries[1].operationId, 'diag-0123456789ab');
+  assert.equal(entries[1].relatedSyncId, 'sync-fedcba987654');
+  assert.equal(entries[1].relatedSync.providerId, 'newapi');
+  assert.ok(!entries[1].relatedSync.error.includes('leak-sync-token'));
+});

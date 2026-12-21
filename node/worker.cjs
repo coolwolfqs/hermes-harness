@@ -19,7 +19,7 @@ const diagnosticsHistory = require('./diagnostics-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
-const { errorResult, safeErrorMessage } = require('./error-codes.cjs');
+const { errorResult, safeErrorMessage, createOperationId, toStructuredError } = require('./error-codes.cjs');
 const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
 const reply = (m) => process.stdout.write(JSON.stringify(m) + '\n');
@@ -1000,6 +1000,7 @@ async function performCindySync() {
 
 async function syncFromCindy() {
   const startedAt = Date.now();
+  const operationId = createOperationId('sync');
   let result;
   try {
     result = await withProfileWriteLock(() => performCindySync());
@@ -1007,9 +1008,14 @@ async function syncFromCindy() {
     result = { ok: false, error: 'sync-failed', message: safeErrorMessage(e) };
   }
   if (!result || typeof result !== 'object') result = { ok: false, error: 'empty-result' };
+  result = Object.assign({}, result, { operationId });
+  if (result.ok !== true) {
+    result.structuredError = toStructuredError(result.error || 'sync-failed', result.message || result.error, { operationId });
+  }
   let cfg = readConfig();
   try {
     syncHistory.recordSync({
+      operationId,
       at: Date.now(),
       ok: result.ok === true,
       providerId: result.providerId || '',
@@ -1398,14 +1404,41 @@ async function refreshModelCatalogNow(params, request) {
 }
 
 
+function latestSyncSummary() {
+  try {
+    const entries = syncHistory.listHistory();
+    const latest = Array.isArray(entries) && entries.length ? entries[0] : null;
+    if (!latest) return null;
+    const out = {
+      ok: latest.ok === true,
+      providerId: latest.providerId || '',
+      scope: latest.scope || '',
+      changed: latest.changed === true,
+      error: latest.ok === true ? '' : (latest.error || ''),
+    };
+    if (latest.operationId) out.operationId = latest.operationId;
+    if (typeof latest.at === 'number' && Number.isFinite(latest.at)) out.at = latest.at;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 async function runDiagnostics(params, request) {
   const generatedAt = new Date().toISOString();
   const version = pluginVersion();
+  const operationId = createOperationId('diag');
+  const relatedSync = latestSyncSummary();
+  const relatedSyncId = relatedSync && relatedSync.operationId ? relatedSync.operationId : '';
   const resolved = diagnosticConfig(params);
   if (!resolved.ok) {
     const result = {
       ok: false, error: resolved.error, checks: [], generatedAt, pluginVersion: version,
+      operationId,
     };
+    if (relatedSync) result.relatedSync = relatedSync;
+    if (relatedSyncId) result.relatedSyncId = relatedSyncId;
+    result.structuredError = toStructuredError(resolved.error, resolved.error, { operationId });
     result.suggestions = buildSuggestions(result);
     result.report = buildDiagnosticsReport(readConfig(), result);
     try {
@@ -1413,6 +1446,7 @@ async function runDiagnostics(params, request) {
         at: Date.now(), ok: false, mode: result.mode || '', target: result.target || '',
         pluginVersion: version, issueCount: result.suggestions.length,
         suggestionCount: result.suggestions.length, error: result.error, report: result.report,
+        operationId, relatedSyncId, relatedSync,
       });
     } catch { /* history never breaks diagnostics */ }
     return result;
@@ -1497,6 +1531,7 @@ async function runDiagnostics(params, request) {
     target,
     generatedAt,
     pluginVersion: version,
+    operationId,
     provider: {
       id: providerId,
       auto: !!resolvedProvider.auto,
@@ -1507,6 +1542,9 @@ async function runDiagnostics(params, request) {
     remoteWorkspace: probe.remoteWorkspace,
     error: ok ? undefined : redactSensitiveText((safeChecks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
   };
+  if (relatedSync) result.relatedSync = relatedSync;
+  if (relatedSyncId) result.relatedSyncId = relatedSyncId;
+  if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });
   result.suggestions = buildSuggestions(result);
   result.report = buildDiagnosticsReport(cfg, result);
   try {
@@ -1514,6 +1552,7 @@ async function runDiagnostics(params, request) {
       at: Date.now(), ok, mode: result.mode, target: result.target || '',
       pluginVersion: version, issueCount: safeChecks.filter((c) => !c.ok).length,
       suggestionCount: result.suggestions.length, error: result.error || '', report: result.report,
+      operationId, relatedSyncId, relatedSync,
     });
   } catch { /* history never breaks diagnostics */ }
   return result;

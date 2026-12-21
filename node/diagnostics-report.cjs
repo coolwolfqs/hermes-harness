@@ -42,6 +42,15 @@ function buildDiagnosticsReport(cfg, result) {
     'syncScope: ' + (cfg.syncScope || 'url'),
     'overall: ' + (result.ok ? 'ok' : 'failed'),
   ];
+  if (result.operationId) lines.splice(2, 0, 'operationId: ' + String(result.operationId));
+  if (result.relatedSync && typeof result.relatedSync === 'object') {
+    const rs = result.relatedSync;
+    const rsParts = [rs.operationId || '', rs.ok ? 'ok' : 'failed'];
+    if (rs.providerId) rsParts.push(rs.providerId);
+    if (rs.scope) rsParts.push(rs.scope);
+    if (!rs.ok && rs.error) rsParts.push('error=' + rs.error);
+    lines.push('relatedSync: ' + rsParts.filter(Boolean).join(' '));
+  }
   if (result.provider) {
     var providerParts = [String(result.provider.id || '')];
     if (result.provider.auto) providerParts.push('auto=' + (result.provider.autoSource || 'true'));

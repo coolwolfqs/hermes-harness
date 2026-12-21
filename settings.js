@@ -178,6 +178,7 @@
       diagnosticsHistoryLoadFailed: '读取体检历史失败。',
       diagnosticsHistoryIssues: function (n) { return n + ' 项失败'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' 条建议'; },
+      diagnosticsRelatedSync: '关联同步',
       suggestions: {
         'http-url': '请填写有效的 HTTPS 地址（或经确认的明文 HTTP 地址）。',
         'http-https': '建议改用 https://；如确认内网可用明文 HTTP，请勾选风险确认后重新保存。',
@@ -381,6 +382,7 @@
       diagnosticsHistoryLoadFailed: 'Could not load diagnostics history.',
       diagnosticsHistoryIssues: function (n) { return n + ' failed'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' suggestions'; },
+      diagnosticsRelatedSync: 'Linked sync',
       suggestions: {
         'http-url': 'Enter a valid HTTPS base URL (or a confirmed plaintext HTTP URL).',
         'http-https': 'Prefer https://; if plaintext HTTP is required on your LAN, confirm the risk and save again.',
@@ -584,6 +586,7 @@
       diagnosticsHistoryLoadFailed: '診断履歴を読み込めませんでした。',
       diagnosticsHistoryIssues: function (n) { return n + ' 件失敗'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' 件のヒント'; },
+      diagnosticsRelatedSync: '関連同期',
       suggestions: {
         'http-url': '有効な HTTPS URL（または確認済みの平文 HTTP URL）を入力してください。',
         'http-https': 'https:// を推奨します。LAN で平文 HTTP が必要な場合はリスク確認にチェックして再保存してください。',
@@ -787,6 +790,7 @@
       diagnosticsHistoryLoadFailed: '진단 기록을 읽지 못했습니다.',
       diagnosticsHistoryIssues: function (n) { return n + '개 실패'; },
       diagnosticsHistorySuggestions: function (n) { return n + '개 제안'; },
+      diagnosticsRelatedSync: '연결된 동기화',
       suggestions: {
         'http-url': '유효한 HTTPS URL(또는 확인된 평문 HTTP URL)을 입력하세요.',
         'http-https': 'https:// 사용을 권장합니다. LAN에서 평문 HTTP가 필요하면 위험 확인을 선택한 뒤 다시 저장하세요.',
@@ -1465,6 +1469,7 @@
       if (e.pluginVersion) parts.push('v' + e.pluginVersion);
       if (e.issueCount) parts.push(t.diagnosticsHistoryIssues(e.issueCount));
       if (e.suggestionCount) parts.push(t.diagnosticsHistorySuggestions(e.suggestionCount));
+      if (e.relatedSync && e.relatedSync.operationId) parts.push(t.diagnosticsRelatedSync + ': ' + e.relatedSync.operationId);
       if (!e.ok && e.error) parts.push(e.error);
       var summary = parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · ');
       lines.push((i + 1) + '. ' + summary);
@@ -1490,7 +1495,16 @@
             }
             selectedDiagnosticsHistory = idx;
             detailEl.hidden = false;
-            detailEl.textContent = entry.report;
+            var detailText = entry.report;
+            if (entry.relatedSync && typeof entry.relatedSync === 'object') {
+              var rs = entry.relatedSync;
+              var rsParts = [rs.operationId || '', rs.ok ? t.syncOk : t.syncFailed];
+              if (rs.providerId) rsParts.push(rs.providerId);
+              if (rs.scope) rsParts.push(rs.scope);
+              if (!rs.ok && rs.error) rsParts.push(rs.error);
+              detailText = t.diagnosticsRelatedSync + ': ' + rsParts.filter(Boolean).join(' · ') + '\n\n' + detailText;
+            }
+            detailEl.textContent = detailText;
             lastDiagnosticReport = entry.report;
             $('copy-report-btn').hidden = false;
             $('save-report-btn').hidden = false;

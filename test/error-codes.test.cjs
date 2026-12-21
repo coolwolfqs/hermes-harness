@@ -27,3 +27,29 @@ test('errorResult keeps stable code and redacts raw exception messages', () => {
   assert.equal(result.message.includes('[REDACTED]'), true);
   assert.equal(codes.safeErrorMessage('x'.repeat(500)).length, 200);
 });
+
+test('createOperationId and toStructuredError map ACP, HTTP and worker errors safely', () => {
+  const opId = codes.createOperationId('diag');
+  assert.match(opId, /^diag-[0-9a-f]{12}$/);
+  assert.match(codes.createOperationId('BAD!'), /^op-[0-9a-f]{12}$/);
+
+  assert.equal(codes.mapSourceErrorCode(-32601), 'unavailable');
+  assert.equal(codes.mapSourceErrorCode(-32602), 'invalid-request');
+  assert.equal(codes.mapSourceErrorCode(-32603), 'worker-failed');
+  assert.equal(codes.mapSourceErrorCode(401), 'missing-token');
+  assert.equal(codes.mapSourceErrorCode(403), 'missing-token');
+  assert.equal(codes.mapSourceErrorCode(429), 'unavailable');
+  assert.equal(codes.mapSourceErrorCode(504), 'timeout');
+
+  const structured = codes.toStructuredError(504, new Error('Bearer secret-xyz timed out'), { operationId: opId });
+  assert.equal(structured.code, 'timeout');
+  assert.equal(structured.retryable, true);
+  assert.equal(structured.suggestion, 'http-reachability');
+  assert.equal(structured.operationId, opId);
+  assert.ok(!structured.message.includes('secret-xyz'));
+
+  const authErr = codes.toStructuredError(401, 'unauthorized');
+  assert.equal(authErr.code, 'missing-token');
+  assert.equal(authErr.retryable, false);
+  assert.equal(authErr.suggestion, 'http-token');
+});
