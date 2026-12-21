@@ -1331,6 +1331,19 @@ async function probeHttp(cfg, request) {
 
   const runtime = caps && caps.runtime && typeof caps.runtime === 'object' ? caps.runtime : {};
   const featureCount = caps && caps.features && typeof caps.features === 'object' ? Object.keys(caps.features).length : 0;
+  const sessionCapsObj = caps && caps.agentCapabilities && caps.agentCapabilities.sessionCapabilities
+    && typeof caps.agentCapabilities.sessionCapabilities === 'object'
+    ? caps.agentCapabilities.sessionCapabilities
+    : (caps && caps.sessionCapabilities && typeof caps.sessionCapabilities === 'object' ? caps.sessionCapabilities : null);
+  const capabilitiesSummary = caps ? {
+    version: typeof caps.version === 'string' ? redactSensitiveText(caps.version).slice(0, 64) : (version || ''),
+    runtimeMode: typeof runtime.mode === 'string' ? redactSensitiveText(runtime.mode).slice(0, 32) : '',
+    toolExecution: typeof runtime.tool_execution === 'string' ? redactSensitiveText(runtime.tool_execution).slice(0, 32) : '',
+    featureCount,
+    sessionCapabilities: sessionCapsObj
+      ? Object.keys(sessionCapsObj).filter((k) => sessionCapsObj[k] !== false).sort().slice(0, 12)
+      : [],
+  } : null;
   const remoteWorkspace = {
     supported: false,
     reason: 'http-api-server-side-tools',
@@ -1339,11 +1352,13 @@ async function probeHttp(cfg, request) {
     featureCount,
   };
   const ok = checks.every((c) => c.ok);
-  return {
+  const out = {
     ok, mode: 'http', target: baseUrl, version, modelCount, currentModel, currentProvider,
     remoteWorkspace, checks,
     error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || 'probe-failed'),
   };
+  if (capabilitiesSummary) out.capabilitiesSummary = capabilitiesSummary;
+  return out;
 }
 
 async function probeEnvironment(params, request) {
@@ -1542,6 +1557,7 @@ async function runDiagnostics(params, request) {
     remoteWorkspace: probe.remoteWorkspace,
     error: ok ? undefined : redactSensitiveText((safeChecks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
   };
+  if (probe.capabilitiesSummary) result.capabilitiesSummary = probe.capabilitiesSummary;
   if (relatedSync) result.relatedSync = relatedSync;
   if (relatedSyncId) result.relatedSyncId = relatedSyncId;
   if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });

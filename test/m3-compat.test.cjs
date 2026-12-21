@@ -64,11 +64,11 @@ test('HTTP ACP initialize probes /v1/capabilities and falls back cleanly on erro
       if (mode === 'custom') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({
-          version: '1.0.7',
+          version: '1.0.8',
           agentCapabilities: {
             loadSession: true,
             promptCapabilities: { image: false },
-            sessionCapabilities: { fork: {}, list: false, resume: {} },
+            sessionCapabilities: { close: {}, fork: {}, list: false, resume: {} },
           },
         }));
       } else {
@@ -86,9 +86,9 @@ test('HTTP ACP initialize probes /v1/capabilities and falls back cleanly on erro
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1 } },
     ]);
     const custom = customMsgs.find((m) => m.id === 1).result;
-    assert.equal(custom.agentInfo.version, '1.0.7');
+    assert.equal(custom.agentInfo.version, '1.0.8');
     assert.equal(custom.agentCapabilities.promptCapabilities.image, false);
-    assert.deepEqual(Object.keys(custom.agentCapabilities.sessionCapabilities).sort(), ['fork', 'resume']);
+    assert.deepEqual(Object.keys(custom.agentCapabilities.sessionCapabilities).sort(), ['close', 'fork', 'resume']);
 
     mode = 'missing';
     const fallbackMsgs = await runAcp(rt, [

@@ -728,7 +728,8 @@ function start() {
       }
       if (remoteCaps.sessionCapabilities && typeof remoteCaps.sessionCapabilities === 'object') {
         const sc = {};
-        for (const key of ['fork', 'list', 'resume']) {
+        for (const key of ['close', 'fork', 'list', 'resume']) {
+          if (key === 'close' && !(key in remoteCaps.sessionCapabilities)) continue;
           if (remoteCaps.sessionCapabilities[key] === false) continue;
           sc[key] = (remoteCaps.sessionCapabilities[key] && typeof remoteCaps.sessionCapabilities[key] === 'object')
             ? remoteCaps.sessionCapabilities[key] : {};

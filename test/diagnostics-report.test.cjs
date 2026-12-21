@@ -114,4 +114,27 @@ test('builds actionable localized suggestion codes for failed checks and include
   assert.match(text, /suggestions:\n- \[error\] http-url: Enter a valid HTTPS base URL/);
   assert.match(text, /- \[warning\] model-discovery:/);
   assert.match(text, /remoteWorkspace: not supported \(http\)/);
+
+  const withCaps = report.buildDiagnosticsReport(
+    { mode: 'http', profile: 'work', syncScope: 'url' },
+    {
+      ok: true,
+      generatedAt: '2026-12-21T00:00:00.000Z',
+      pluginVersion: '1.15.0',
+      operationId: 'diag-0123456789ab',
+      target: 'https://x',
+      checks: [],
+      capabilitiesSummary: {
+        version: '1.0.8',
+        runtimeMode: 'server',
+        toolExecution: 'remote',
+        featureCount: 4,
+        sessionCapabilities: ['close', 'fork', 'list', 'resume'],
+      },
+      relatedSync: { operationId: 'sync-fedcba987654', ok: true, providerId: 'newapi', scope: 'url' },
+    },
+  );
+  assert.match(withCaps, /operationId: diag-0123456789ab/);
+  assert.match(withCaps, /httpCapabilities: v1\.0\.8 runtime=server tools=remote features=4 sessions=close,fork,list,resume/);
+  assert.match(withCaps, /relatedSync: sync-fedcba987654 ok newapi url/);
 });

@@ -74,6 +74,18 @@ function buildDiagnosticsReport(cfg, result) {
       lines.push('- [' + (item.severity || 'warning') + '] ' + item.code + (item.message ? ': ' + item.message : ''));
     }
   }
+  if (result.capabilitiesSummary && typeof result.capabilitiesSummary === 'object') {
+    const cs = result.capabilitiesSummary;
+    const csParts = [];
+    if (cs.version) csParts.push('v' + String(cs.version));
+    if (cs.runtimeMode) csParts.push('runtime=' + String(cs.runtimeMode));
+    if (cs.toolExecution) csParts.push('tools=' + String(cs.toolExecution));
+    if (typeof cs.featureCount === 'number' && cs.featureCount > 0) csParts.push('features=' + cs.featureCount);
+    if (Array.isArray(cs.sessionCapabilities) && cs.sessionCapabilities.length) {
+      csParts.push('sessions=' + cs.sessionCapabilities.join(','));
+    }
+    if (csParts.length) lines.push('httpCapabilities: ' + csParts.join(' '));
+  }
   if (result.remoteWorkspace) {
     const rw = result.remoteWorkspace;
     lines.push('remoteWorkspace: ' + (rw.supported ? 'supported' : 'not supported') + (rw.reason ? ' (' + rw.reason + ')' : ''));

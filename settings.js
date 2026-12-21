@@ -179,6 +179,7 @@
       diagnosticsHistoryIssues: function (n) { return n + ' 项失败'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' 条建议'; },
       diagnosticsRelatedSync: '关联同步',
+      retryableHint: '可稍后重试',
       suggestions: {
         'http-url': '请填写有效的 HTTPS 地址（或经确认的明文 HTTP 地址）。',
         'http-https': '建议改用 https://；如确认内网可用明文 HTTP，请勾选风险确认后重新保存。',
@@ -383,6 +384,7 @@
       diagnosticsHistoryIssues: function (n) { return n + ' failed'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' suggestions'; },
       diagnosticsRelatedSync: 'Linked sync',
+      retryableHint: 'Retryable',
       suggestions: {
         'http-url': 'Enter a valid HTTPS base URL (or a confirmed plaintext HTTP URL).',
         'http-https': 'Prefer https://; if plaintext HTTP is required on your LAN, confirm the risk and save again.',
@@ -587,6 +589,7 @@
       diagnosticsHistoryIssues: function (n) { return n + ' 件失敗'; },
       diagnosticsHistorySuggestions: function (n) { return n + ' 件のヒント'; },
       diagnosticsRelatedSync: '関連同期',
+      retryableHint: '再試行可能',
       suggestions: {
         'http-url': '有効な HTTPS URL（または確認済みの平文 HTTP URL）を入力してください。',
         'http-https': 'https:// を推奨します。LAN で平文 HTTP が必要な場合はリスク確認にチェックして再保存してください。',
@@ -791,6 +794,7 @@
       diagnosticsHistoryIssues: function (n) { return n + '개 실패'; },
       diagnosticsHistorySuggestions: function (n) { return n + '개 제안'; },
       diagnosticsRelatedSync: '연결된 동기화',
+      retryableHint: '재시도 가능',
       suggestions: {
         'http-url': '유효한 HTTPS URL(또는 확인된 평문 HTTP URL)을 입력하세요.',
         'http-https': 'https:// 사용을 권장합니다. LAN에서 평문 HTTP가 필요하면 위험 확인을 선택한 뒤 다시 저장하세요.',
@@ -1404,7 +1408,14 @@
     el.hidden = false;
     if (!diag || (diag.ok === false && (!Array.isArray(diag.checks) || !diag.checks.length))) {
       el.setAttribute('data-tone', 'error');
-      el.textContent = t.diagnosticsFailed + (diag && diag.error ? ': ' + errorText(diag.error) : '');
+      var earlyMsg = t.diagnosticsFailed + (diag && diag.error ? ': ' + errorText(diag.error) : '');
+      if (diag && diag.structuredError && typeof diag.structuredError === 'object') {
+        var earlySe = diag.structuredError;
+        var earlyHint = earlySe.suggestion && t.suggestions && t.suggestions[earlySe.suggestion];
+        if (earlyHint) earlyMsg += '\n- ' + earlyHint;
+        if (earlySe.retryable) earlyMsg += ' (' + t.retryableHint + ')';
+      }
+      el.textContent = earlyMsg;
       return;
     }
     var labels = {
@@ -1443,7 +1454,15 @@
       if (rw.reason) info += ' (' + rw.reason + ')';
       lines.push(t.probeRemoteWorkspace + ': ' + info);
     }
-    if (diag.ok === false && diag.error) lines.push(t.diagnosticsFailed + ': ' + errorText(diag.error));
+    if (diag.ok === false && diag.error) {
+      var failLine = t.diagnosticsFailed + ': ' + errorText(diag.error);
+      if (diag.structuredError && diag.structuredError.retryable) failLine += ' (' + t.retryableHint + ')';
+      lines.push(failLine);
+      if (!suggestions.length && diag.structuredError && diag.structuredError.suggestion
+          && t.suggestions && t.suggestions[diag.structuredError.suggestion]) {
+        lines.push('- ' + t.suggestions[diag.structuredError.suggestion]);
+      }
+    }
     el.setAttribute('data-tone', diag.ok ? 'success' : 'error');
     el.textContent = lines.join('\n');
   }
