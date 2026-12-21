@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.15.0：相较 1.14.1，新增发布暂存脚本 scripts/stage-release.cjs 与 npm run stage（自动排除 test/、.git/、node_modules/、隐藏文件与 *.cindy 并执行 release-check --package-dir）；引入脱敏 operationId 与 relatedSync 摘要打通同步历史与体检历史，并在设置页四语言体检详情中展示关联同步摘要；在 node/error-codes.cjs 新增 ACP/HTTP/worker 错误到 { code, message, suggestion, retryable } 的统一映射；完成 Hermes v1.0.7 ACP 能力核验并为 HTTP 模式新增 /v1/capabilities 能力驱动探测与 SSE 未知事件/畸形 JSON/断流测试。全量 92 项测试与 release-check 通过。",
+  "releaseNotes": "1.16.0：相较 1.15.0，完成 Hermes v1.0.8 ACP 增量兼容核验（HTTP 能力探测按远端声明透传 sessionCapabilities.close，记录 authMethods.custom）；诊断报告与 runDiagnostics 新增脱敏 capabilitiesSummary / httpCapabilities 行；设置页四语言诊断失败态联动 structuredError.suggestion 与 retryableHint；新增 scripts/remote-verify.cjs 与 npm run verify:remote（自动排除 ._* 元数据并清理远端临时目录），并在 release-check 中递归禁止 AppleDouble 文件泄漏。macOS 本机与 Linux 10.1.1.55 均通过全量 93 项测试与 release-check。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
