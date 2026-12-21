@@ -39,7 +39,9 @@ test('sync history keeps 20 newest redacted entries atomically', () => {
   assert.ok(!raw.includes('toolongsecret'));
   assert.ok(!raw.includes('leak-me'));
   assert.ok(!raw.includes('must-not-be-stored'));
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
   const entries = history.listHistory({ historyFile: file });
   assert.equal(entries.length, history.MAX_ENTRIES);
   assert.equal(entries[0].at, base + 24);
@@ -64,7 +66,9 @@ test('yaml backups roll, validate names and read exact content', () => {
   assert.equal(created.ok, true);
   assert.match(created.name, /^\d{8}-\d{6}-\d{3}-[a-f0-9]{6}\.yaml$/);
   const file = path.join(backups.backupsRoot('work', options), created.name);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
   assert.equal(fs.readFileSync(file, 'utf8'), 'model:\n  base_url: https://old.example/v1\n');
 
   for (let i = 0; i < 12; i++) {

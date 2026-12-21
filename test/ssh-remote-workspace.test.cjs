@@ -27,7 +27,7 @@ function shellEnv(home) {
   return env;
 }
 
-test('remote prepare script creates an isolated profile and cleanup removes it', () => {
+test('remote prepare script creates an isolated profile and cleanup removes it', { skip: process.platform === 'win32' }, () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const source = path.join(home, '.hermes', 'profiles', 'work');
@@ -95,7 +95,7 @@ test('remote prepare script creates an isolated profile and cleanup removes it',
   assert.equal(fs.existsSync(parsed.scratch), false);
 });
 
-test('remote prepare script supports the default profile and cleans up on failure', () => {
+test('remote prepare script supports the default profile and cleans up on failure', { skip: process.platform === 'win32' }, () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   fs.mkdirSync(path.join(home, '.hermes'), { recursive: true });
@@ -130,7 +130,7 @@ test('remote prepare script rejects invalid profile and invalid scratch names', 
   assert.equal(remoteWorkspace.parsePrepareOutput('HOME=/root\nPROFILE=work\nSCRATCH=/root/.hermes/profiles/cindy-remote-abcdef123456\nCWD=/root/.hermes/profiles/other/cwd\n').ok, false);
 });
 
-test('SSH remote workspace preparation and cleanup use ssh args and validate outputs', async () => {
+test('SSH remote workspace preparation and cleanup use ssh args and validate outputs', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const binDir = path.join(dir, 'bin');

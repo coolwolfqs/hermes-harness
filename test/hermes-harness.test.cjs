@@ -21,8 +21,27 @@ function tempDir() {
 }
 
 function writeExecutable(file, content) {
+  if (process.platform === 'win32') {
+    const jsFile = file + '.js';
+    const cmdFile = file + '.cmd';
+    const body = content.startsWith('#!') ? content.slice(content.indexOf('\n') + 1) : content;
+    fs.writeFileSync(jsFile, body);
+    fs.writeFileSync(cmdFile, '@echo off\r\n"' + process.execPath + '" "' + jsFile + '" %*\r\n');
+    return cmdFile;
+  }
   fs.writeFileSync(file, content, { mode: 0o755 });
   fs.chmodSync(file, 0o755);
+  return file;
+}
+
+function isolateEnv(env) {
+  const out = Object.assign({}, process.env, env);
+  if (env && env.HOME && process.platform === 'win32') {
+    if (!env.USERPROFILE) out.USERPROFILE = env.HOME;
+    if (!env.APPDATA) out.APPDATA = path.join(env.HOME, 'AppData', 'Roaming');
+    if (!env.LOCALAPPDATA) out.LOCALAPPDATA = path.join(env.HOME, 'AppData', 'Local');
+  }
+  return out;
 }
 
 function fakeHermes(file, logFile) {
@@ -49,12 +68,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(file, script);
+  return writeExecutable(file, script);
 }
 
 function spawnWorker(env) {
   const child = spawn(process.execPath, [path.join(ROOT, 'node', 'worker.cjs')], {
-    env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'],
+    env: isolateEnv(env), stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buffer = '';
   let id = 0;
@@ -136,15 +155,14 @@ test('config defaults, environment fallback, validation and persistence', () => 
 
 test('findHermes honours configured path and auto search', () => {
   const dir = tempDir();
-  const bin = path.join(dir, 'hermes');
-  writeExecutable(bin, '#!/bin/sh\nexit 0\n');
+  const bin = writeExecutable(path.join(dir, 'hermes'), '#!/bin/sh\nexit 0\n');
   const missing = path.join(dir, 'missing');
   assert.equal(config.findHermes({ hermesPath: missing }, { home: dir, env: {} }).path, null);
   assert.equal(config.findHermes({ hermesPath: bin }, { home: dir, env: {} }).source, 'chosen');
-  const autoBin = path.join(dir, '.local', 'bin', 'hermes');
-  fs.mkdirSync(path.dirname(autoBin), { recursive: true });
-  writeExecutable(autoBin, '#!/bin/sh\nexit 0\n');
-  const found = config.findHermes({ hermesPath: '' }, { home: dir, env: {} });
+  const autoBinRaw = path.join(dir, '.local', 'bin', 'hermes');
+  fs.mkdirSync(path.dirname(autoBinRaw), { recursive: true });
+  const autoBin = writeExecutable(autoBinRaw, '#!/bin/sh\nexit 0\n');
+  const found = config.findHermes({ hermesPath: '' }, { home: dir, env: { PATH: '' } });
   assert.equal(found.path, autoBin);
   assert.equal(found.source, 'auto');
 });
@@ -152,9 +170,8 @@ test('findHermes honours configured path and auto search', () => {
 test('worker status and config read/write without reading Hermes .env', async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
-  const bin = path.join(dir, 'hermes');
   const log = path.join(dir, 'hermes.log');
-  fakeHermes(bin, log);
+  const bin = fakeHermes(path.join(dir, 'hermes'), log);
   const settings = path.join(dir, 'settings.json');
 
   const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
@@ -195,7 +212,7 @@ test('worker status and config read/write without reading Hermes .env', async ()
 
 function runEntry(entry, env, inputs, onReady, args) {
   const child = spawn(process.execPath, [path.join(ROOT, entry), ...(args || [])], {
-    env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'],
+    env: isolateEnv(env), stdio: ['pipe', 'pipe', 'pipe'],
   });
   let out = '';
   let err = '';
@@ -254,9 +271,8 @@ function runEntry(entry, env, inputs, onReady, args) {
 
 test('hermes-acp entry uses configured profile and trims MCP servers', async () => {
   const dir = tempDir();
-  const bin = path.join(dir, 'hermes');
   const log = path.join(dir, 'hermes.log');
-  fakeHermes(bin, log);
+  const bin = fakeHermes(path.join(dir, 'hermes'), log);
   const settings = path.join(dir, 'settings.json');
   config.writeConfig({
     mode: 'local', profile: 'custom-profile', hermesPath: bin,
@@ -302,7 +318,7 @@ test('hermes-acp entry uses configured profile and trims MCP servers', async () 
   }
 });
 
-test('hermes-acp entry in ssh mode rewrites cwd and clears MCP servers', async () => {
+test('hermes-acp entry in ssh mode rewrites cwd and clears MCP servers', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
@@ -957,9 +973,8 @@ test('hermes-acp remote workspace uses isolated profile, empty cwd and keeps Cin
   fs.mkdirSync(profileDir, { recursive: true });
   fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  default: demo\nplatform_toolsets:\n  acp: [hermes-acp]\n');
   fs.writeFileSync(path.join(profileDir, '.env'), 'DEMO=1\n');
-  const bin = path.join(dir, 'hermes');
   const log = path.join(dir, 'hermes.log');
-  fakeHermes(bin, log);
+  const bin = fakeHermes(path.join(dir, 'hermes'), log);
   const settings = path.join(dir, 'settings.json');
   config.writeConfig({
     mode: 'local', profile: 'work', hermesPath: bin,
@@ -1178,8 +1193,13 @@ test('paths resolve Hermes home, profile configs and executable candidates', () 
 
   const macCandidates = paths.hermesExecutableCandidates({ home, platform: 'darwin', env: { PATH: '/usr/bin' } });
   assert.equal(macCandidates[0], path.join(home, '.local', 'bin', 'hermes'));
-  assert.ok(macCandidates.includes('/opt/homebrew/bin/hermes'));
-  assert.ok(macCandidates.includes('/usr/bin/hermes'));
+  if (process.platform !== 'win32') {
+    assert.ok(macCandidates.includes('/opt/homebrew/bin/hermes'));
+    assert.ok(macCandidates.includes('/usr/bin/hermes'));
+  } else {
+    assert.ok(macCandidates.some((p) => p.replace(/\\/g, '/').endsWith('/opt/homebrew/bin/hermes')));
+    assert.ok(macCandidates.some((p) => p.replace(/\\/g, '/').endsWith('/usr/bin/hermes')));
+  }
   const winCandidates = paths.hermesExecutableCandidates({ home, platform: 'win32', env: { LOCALAPPDATA: path.join(dir, 'local'), APPDATA: path.join(dir, 'roaming'), PATH: '' } });
   assert.ok(winCandidates.includes(path.join(dir, 'local', 'Programs', 'hermes', 'hermes.exe')));
   assert.ok(winCandidates.includes(path.join(dir, 'roaming', 'npm', 'hermes.cmd')));
@@ -1216,7 +1236,7 @@ test('paths resolve Cindy data dirs and non-empty database candidates newest fir
 
   assert.deepEqual(paths.cindyDataDirs({ home, platform: 'darwin', env: {} }), [cindy]);
   const custom = paths.cindyDataDirs({ home, platform: 'linux', env: { CINDY_DATA_DIR: '/one:/two', XDG_CONFIG_HOME: '/cfg' } });
-  assert.deepEqual(custom, ['/one', '/two', '/cfg/Cindy']);
+  assert.deepEqual(custom.map((p) => p.replace(/\\/g, '/')), ['/one', '/two', '/cfg/Cindy']);
   const candidates = paths.cindyDbCandidates({ home, platform: 'darwin', env: {} });
   assert.deepEqual(candidates, [topDb, ownerDb, oldDb]);
   const winDirs = paths.cindyDataDirs({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'roaming'), LOCALAPPDATA: path.join(dir, 'local') } });
@@ -1647,9 +1667,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
+  const binPath = writeExecutable(bin, script);
   const settings = path.join(dir, 'settings.json');
-  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
   try {
     const first = await worker.call('models');
@@ -1696,8 +1716,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
-  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const binPath = writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const argvCount = () => fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('ARGV ')).length;
   const env = { HOME: home, HERMES_HARNESS_SETTINGS: settings };
   const worker1 = spawnWorker(env);
@@ -1790,8 +1810,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
-  config.writeConfig({ mode: 'local', profile: 'bg', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const binPath = writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'bg', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const cfg = config.readConfig({ settingsFile: settings });
   const staleAt = Date.now() - 31 * 60 * 1000;
   modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:old-model', name: 'old-model' }], { modelCacheFile: cacheFile, now: staleAt });
@@ -1856,8 +1876,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
-  config.writeConfig({ mode: 'local', profile: 'bg-fail', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const binPath = writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'bg-fail', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const cfg = config.readConfig({ settingsFile: settings });
   const staleAt = Date.now() - 31 * 60 * 1000;
   modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:kept-model', name: 'kept-model' }], { modelCacheFile: cacheFile, now: staleAt });
@@ -1946,8 +1966,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
-  config.writeConfig({ mode: 'local', profile: 'manual', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const binPath = writeExecutable(bin, script);
+  config.writeConfig({ mode: 'local', profile: 'manual', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const cfg = config.readConfig({ settingsFile: settings });
   modelCache.recordSuccess(cfg, [{ id: 'custom:newapi:manual-old', name: 'manual-old' }], { modelCacheFile: cacheFile, now: Date.now() });
   const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_DATA_DIR: dir });
@@ -1958,7 +1978,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     assert.deepEqual(first.result, [{ id: 'custom:newapi:manual-old', name: 'manual-old' }]);
     assert.equal(argCount(), 0, 'fresh cache should not trigger discovery');
 
-    const refreshed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: bin } });
+    const refreshed = await worker.call('refreshModelCatalog', { config: { mode: 'local', profile: 'manual', hermesPath: binPath } });
     assert.equal(refreshed.result.ok, true);
     assert.deepEqual(refreshed.result.models, [{ id: 'custom:newapi:manual-new', name: 'manual-new' }]);
     assert.equal(refreshed.result.status.modelCount, 1);
@@ -1986,7 +2006,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 
-test('worker discovers SSH ACP models with full SSH parameters', async () => {
+test('worker discovers SSH ACP models with full SSH parameters', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const binDir = path.join(dir, 'bin');
@@ -2102,7 +2122,7 @@ test('worker syncFromCindy reports missing database, schema drift and invalid ba
 });
 
 test('settings translations stay in sync for all supported locales', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8');
+  const source = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = source.indexOf('var STR = {');
   const end = source.indexOf('\n  };\n  var t = STR', start);
   const objectText = source.slice(start + 'var STR = '.length, end + 4);
@@ -2252,7 +2272,9 @@ test('worker sync creates YAML backups, records redacted history and restores ba
     const backupDir = path.join(dataDir, 'backups', 'work');
     const firstBackupFile = path.join(backupDir, first.result.backup);
     assert.equal(fs.readFileSync(firstBackupFile, 'utf8'), original);
-    assert.equal(fs.statSync(firstBackupFile).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(firstBackupFile).mode & 0o777, 0o600);
+    }
 
     const listed = await worker.call('listBackups', {});
     assert.equal(listed.result.ok, true);
@@ -2316,9 +2338,8 @@ test('worker sync creates YAML backups, records redacted history and restores ba
 
 test('hermes-acp entry omits -p for the default Hermes profile', async () => {
   const dir = tempDir();
-  const bin = path.join(dir, 'hermes');
   const log = path.join(dir, 'hermes.log');
-  fakeHermes(bin, log);
+  const bin = fakeHermes(path.join(dir, 'hermes'), log);
   const settings = path.join(dir, 'settings.json');
   config.writeConfig({ mode: 'local', profile: 'default', hermesPath: bin }, { settingsFile: settings });
   const entry = runEntry('hermes-acp.js', { HERMES_HARNESS_SETTINGS: settings }, []);
@@ -2335,9 +2356,8 @@ test('hermes-acp entry omits -p for the default Hermes profile', async () => {
 test('worker lists local profiles and probes the local environment', async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
-  const bin = path.join(dir, 'hermes');
   const log = path.join(dir, 'hermes.log');
-  fakeHermes(bin, log);
+  const bin = fakeHermes(path.join(dir, 'hermes'), log);
   fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'cindy'), { recursive: true });
   fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'work'), { recursive: true });
   fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), 'model: {}\n');
@@ -2370,7 +2390,7 @@ test('worker lists local profiles and probes the local environment', async () =>
   }
 });
 
-test('worker probes SSH environment with remote profiles and selected profile check', async () => {
+test('worker probes SSH environment with remote profiles and selected profile check', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const binDir = path.join(dir, 'bin');
@@ -2448,7 +2468,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } }));
 });
 `;
-  writeExecutable(bin, script);
+  const binPath = writeExecutable(bin, script);
   const cindy = path.join(dir, 'cindy');
   fs.mkdirSync(cindy, { recursive: true });
   const { DatabaseSync } = require('node:sqlite');
@@ -2460,7 +2480,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   db.close();
   const settings = path.join(dir, 'settings.json');
   const cfg = config.validateConfig({
-    mode: 'local', profile: 'work', hermesPath: bin, sshHost: '', sshCwd: '',
+    mode: 'local', profile: 'work', hermesPath: binPath, sshHost: '', sshCwd: '',
     cindyProviderId: 'newapi', syncScope: 'url',
   });
   config.writeConfig(cfg.config, { settingsFile: settings });
@@ -2514,7 +2534,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 
 
-test('hermes-acp entry in ssh remote workspace creates and cleans remote profile', async () => {
+test('hermes-acp entry in ssh remote workspace creates and cleans remote profile', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const binDir = path.join(dir, 'bin');
@@ -2604,7 +2624,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   assert.match(fs.readFileSync(log, 'utf8'), /CLEANUP/);
 });
 
-test('hermes-acp ssh remote workspace blocks non-MCP tool calls and cleans up', async () => {
+test('hermes-acp ssh remote workspace blocks non-MCP tool calls and cleans up', { skip: process.platform === 'win32' }, async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');
   const binDir = path.join(dir, 'bin');

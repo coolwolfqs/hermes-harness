@@ -47,7 +47,9 @@ test('Windows executable detection accepts regular files and finds .cmd shims', 
     home, platform: 'win32', env: { APPDATA: appData, LOCALAPPDATA: localAppData, PATH: '' },
   };
   assert.equal(config.isExecutable(shim, { platform: 'win32' }), true);
-  assert.equal(config.isExecutable(shim, { platform: 'linux' }), false);
+  if (process.platform !== 'win32') {
+    assert.equal(config.isExecutable(shim, { platform: 'linux' }), false);
+  }
   const found = config.findHermes({ hermesPath: '' }, options);
   assert.equal(found.path, shim);
   assert.equal(found.source, 'auto');
@@ -61,7 +63,9 @@ test('atomic writes replace existing files and retry transient Windows rename er
   fs.writeFileSync(file, 'old', { mode: 0o644 });
   atomic.writeFileAtomicSync(file, 'new\n', { mode: 0o600 });
   assert.equal(fs.readFileSync(file, 'utf8'), 'new\n');
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
 
   const originalRename = fs.renameSync;
   let failures = 2;

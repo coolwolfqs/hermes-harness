@@ -29,7 +29,9 @@ test('diagnostics history keeps 10 newest redacted records and clears safely', (
   assert.ok(!raw.includes('topsecret'));
   assert.ok(!raw.includes('leak-me'));
   assert.ok(!raw.includes('drop-me'));
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
   const entries = history.list({ historyFile: file });
   assert.equal(entries.length, history.MAX_ENTRIES);
   assert.equal(entries[0].at, base + 12);

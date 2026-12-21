@@ -37,7 +37,9 @@ test('settings file is written atomically with owner-only permissions and no sec
   assert.equal(validated.ok, true);
   config.writeConfig(validated.config, { settingsFile: file });
   const stat = fs.statSync(file);
-  assert.equal(stat.mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(stat.mode & 0o777, 0o600);
+  }
   const raw = fs.readFileSync(file, 'utf8');
   assert.ok(!/token|secret|password|api[_-]?key/i.test(raw), 'settings file must not contain credential fields');
 });

@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.17.0：相较 1.16.0，修复远程工作区临时 profile（cindy-remote-*）泄漏与误识别为正式智能体的问题：listHermesProfiles 与 SSH 探测及设置页下拉框统一过滤 cindy-remote-*；临时 config.yaml 强制剥离 platforms 块防止抢占 api_server 端口或 bot token；准备远程工作区前自动回收超过 1 小时的孤儿 cindy-remote-* 目录（本机与 SSH 远端）；当配置的 profile 被重命名或删除时，设置页四语言提示并引导选择已有智能体。",
+  "releaseNotes": "1.17.1：相较 1.17.0，修复 Windows（Dell Pro16）真机验收发现的 6 类测试可移植性与隔离问题：NTFS 0o600 权限断言按平台守卫；Git CRLF 检出下 settings.js 字符串提取兼容 \\r\\n；Windows 测试桩生成 .cmd 包装并隔离 USERPROFILE/APPDATA/LOCALAPPDATA 避免读取真实本机配置；跳过依赖 POSIX sh / fake-ssh shebang 的用例；修复跨平台路径分隔符归一化与模拟 linux 可执行断言，无运行代码行为变更。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

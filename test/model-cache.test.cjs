@@ -37,7 +37,9 @@ test('disk cache separates local, ssh and http records with source-specific poli
   assert.ok(!raw.includes('secretField'));
   assert.ok(!raw.includes('do-not-store'));
   assert.ok(!raw.includes('Bearer'));
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
   const parsed = JSON.parse(raw);
   assert.equal(parsed.version, cache.CACHE_VERSION);
   assert.equal(Object.keys(parsed.records).length, 3);

@@ -41,12 +41,16 @@ test('cross-platform path resolution smoke: macOS, Linux XDG and Windows', () =>
 
   const macBins = paths.hermesExecutableCandidates({ home, platform: 'darwin', env: { PATH: '/usr/bin' } });
   const winBins = paths.hermesExecutableCandidates({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'appdata'), LOCALAPPDATA: path.join(dir, 'local'), PATH: '' } });
-  assert.ok(macBins.includes('/opt/homebrew/bin/hermes'));
+  if (process.platform !== 'win32') {
+    assert.ok(macBins.includes('/opt/homebrew/bin/hermes'));
+  } else {
+    assert.ok(macBins.some((p) => p.replace(/\\/g, '/').endsWith('/opt/homebrew/bin/hermes')));
+  }
   assert.ok(winBins.includes(path.join(dir, 'local', 'Programs', 'hermes', 'hermes.exe')));
   assert.ok(winBins.includes(path.join(dir, 'appdata', 'npm', 'hermes.cmd')));
 
   const linuxCindy = paths.cindyDataDirs({ home, platform: 'linux', env: { XDG_CONFIG_HOME: '/cfg' } });
-  assert.deepEqual(linuxCindy, ['/cfg/Cindy']);
+  assert.deepEqual(linuxCindy.map((p) => p.replace(/\\/g, '/')), ['/cfg/Cindy']);
   const winCindy = paths.cindyDataDirs({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'appdata'), LOCALAPPDATA: path.join(dir, 'local') } });
   assert.deepEqual(winCindy, [path.join(dir, 'appdata', 'Cindy'), path.join(dir, 'local', 'Cindy')]);
 });
@@ -77,7 +81,7 @@ test('cross-platform config and SSH validation stays portable', () => {
 });
 
 test('supported UI locales, docs mappings and settings elements are consistent', () => {
-  const settingsSource = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8');
+  const settingsSource = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = settingsSource.indexOf('var STR = {');
   const end = settingsSource.indexOf('\n  };\n  var t = STR', start);
   const table = new Function('return ' + settingsSource.slice(start + 'var STR = '.length, end + 4))();

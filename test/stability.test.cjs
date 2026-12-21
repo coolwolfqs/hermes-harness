@@ -19,13 +19,32 @@ function tempDir() {
 }
 
 function writeExecutable(file, content) {
+  if (process.platform === 'win32') {
+    const jsFile = file + '.js';
+    const cmdFile = file + '.cmd';
+    const body = content.startsWith('#!') ? content.slice(content.indexOf('\n') + 1) : content;
+    fs.writeFileSync(jsFile, body);
+    fs.writeFileSync(cmdFile, '@echo off\r\n"' + process.execPath + '" "' + jsFile + '" %*\r\n');
+    return cmdFile;
+  }
   fs.writeFileSync(file, content, { mode: 0o755 });
   fs.chmodSync(file, 0o755);
+  return file;
+}
+
+function isolateEnv(env) {
+  const out = Object.assign({}, process.env, env);
+  if (env && env.HOME && process.platform === 'win32') {
+    if (!env.USERPROFILE) out.USERPROFILE = env.HOME;
+    if (!env.APPDATA) out.APPDATA = path.join(env.HOME, 'AppData', 'Roaming');
+    if (!env.LOCALAPPDATA) out.LOCALAPPDATA = path.join(env.HOME, 'AppData', 'Local');
+  }
+  return out;
 }
 
 function spawnWorker(env) {
   const child = spawn(process.execPath, [path.join(ROOT, 'node', 'worker.cjs')], {
-    env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'],
+    env: isolateEnv(env), stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buffer = '';
   let id = 0;
@@ -91,7 +110,9 @@ test('corrupted local state files recover to safe defaults and rewrite valid sta
   const localCfg = { mode: 'local', profile: 'work', hermesPath: '' };
   modelCache.recordSuccess(localCfg, [{ id: 'm1', name: 'm1' }], { modelCacheFile: cacheFile, now: 5000 });
   assert.equal(modelCache.getEntry(localCfg, { modelCacheFile: cacheFile }).models.length, 1);
-  assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600);
+  }
 });
 
 test('backup recovery rejects oversized or invalid backup inputs and keeps rolling state valid', () => {
@@ -143,9 +164,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 });
 `;
-  writeExecutable(bin, script);
+  const binPath = writeExecutable(bin, script);
   const settings = path.join(dir, 'settings.json');
-  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
   const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_DATA_DIR: dataDir });
   try {
     const results = await Promise.all(Array.from({ length: 5 }, () => worker.call('models')));
@@ -196,7 +217,9 @@ test('concurrent profile syncs serialize with one backup and recover from corrup
     assert.equal(history.result.ok, true);
     assert.equal(history.result.entries.length, 3);
     for (const entry of history.result.entries) assert.equal(entry.ok, true);
-    assert.equal(fs.statSync(path.join(dataDir, 'sync-history.json')).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(path.join(dataDir, 'sync-history.json')).mode & 0o777, 0o600);
+    }
   } finally {
     worker.stop();
   }
