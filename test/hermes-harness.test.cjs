@@ -2123,6 +2123,12 @@ test('worker syncFromCindy reports missing database, schema drift and invalid ba
     assert.equal(skipped.result.skipped, true);
     assert.equal(skipped.result.reason, 'no-provider-configured');
 
+    const skippedPreview = await worker.call('syncPreview', { providerId: '' });
+    assert.equal(skippedPreview.result.ok, true);
+    assert.equal(skippedPreview.result.skipped, true);
+    assert.equal(skippedPreview.result.changed, false);
+    assert.equal(skippedPreview.result.reason, 'no-provider-configured');
+
     config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: '', cindyProviderId: 'newapi' }, { settingsFile: settings });
     const invalid = await worker.call('syncFromCindy', {});
     assert.equal(invalid.result.ok, false);

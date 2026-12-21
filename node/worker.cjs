@@ -918,6 +918,17 @@ async function syncPreview(params) {
   const cfg = configOverride.cfg;
   const override = params && typeof params.providerId === 'string' ? params.providerId : undefined;
   const resolved = resolveEffectiveProvider(override, cfg);
+  if (resolved.ok && resolved.skipped) {
+    return {
+      ok: true,
+      skipped: true,
+      changed: false,
+      reason: resolved.reason || 'no-provider-configured',
+      auto: true,
+      autoSource: 'none',
+      hermesProvider: resolved.hermesProvider || '',
+    };
+  }
   if (!resolved.ok) {
     const out = { ok: false, error: resolved.error || 'invalid-provider', auto: !!resolved.auto };
     if (resolved.providerId) out.providerId = resolved.providerId;

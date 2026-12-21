@@ -57,6 +57,7 @@
       previewing: '预览中…',
       previewFailed: '同步预览失败',
       previewNoChanges: '没有需要同步的变更。',
+      previewSkipped: '已跳过：Cindy 尚未配置可同步的自定义供应商。',
       previewChanged: '将执行以下同步：',
       previewAdded: '新增',
       previewRemoved: '移除',
@@ -263,6 +264,7 @@
       previewing: 'Previewing…',
       previewFailed: 'Sync preview failed',
       previewNoChanges: 'No changes to sync.',
+      previewSkipped: 'Skipped: no custom Cindy provider is configured to sync.',
       previewChanged: 'Sync will apply:',
       previewAdded: 'added',
       previewRemoved: 'removed',
@@ -469,6 +471,7 @@
       previewing: 'プレビュー中…',
       previewFailed: '同期プレビューに失敗しました',
       previewNoChanges: '同期する変更はありません。',
+      previewSkipped: 'スキップ：同期できる Cindy カスタムプロバイダーが設定されていません。',
       previewChanged: '次の同期を適用します:',
       previewAdded: '追加',
       previewRemoved: '削除',
@@ -675,6 +678,7 @@
       previewing: '미리보기 중…',
       previewFailed: '동기화 미리보기 실패',
       previewNoChanges: '동기화할 변경 사항이 없습니다.',
+      previewSkipped: '건너뜀: 동기화할 Cindy 사용자 지정 공급자가 설정되지 않았습니다.',
       previewChanged: '다음 동기화가 적용됩니다:',
       previewAdded: '추가',
       previewRemoved: '제거',
@@ -1355,6 +1359,11 @@
       el.setAttribute('data-tone', 'error');
       var code = preview && preview.error ? errorText(preview.error) : '';
       el.textContent = t.previewFailed + (code ? ': ' + code : '');
+      return;
+    }
+    if (preview.skipped) {
+      el.removeAttribute('data-tone');
+      el.textContent = t.previewSkipped;
       return;
     }
     if (!preview.changed) {

@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.18.2",
+  "version": "1.18.3",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.18.2：相较 1.18.1，全面清理生产源码与四语言文档中的个人渠道/域名/内网 IP 硬编码：移除 worker.cjs 对 newapi 的优先回退与 performSyncProvider 兜底默认值，统一按 Hermes 匹配 → 显式配置 → 首个有效供应商（first-provider）中立策略；设置页 placeholder 改为 https://hermes.example.com；四语言 README 示例地址改为通用示例域名与 RFC 5737 文档 IP；并在 release-check.cjs 新增生产源码硬编码门禁。",
+  "releaseNotes": "1.18.3：相较 1.18.2，补齐 syncPreview() 对 skipped（no-provider-configured）分支的处理：当 Cindy 尚未配置任何自定义供应商时，点击“预览同步”不再报错 provider-not-found，而是明确提示已跳过且无需修改（同步更新四语言提示与单元测试）。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
