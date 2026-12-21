@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -69,7 +69,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.16.0：相较 1.15.0，完成 Hermes v1.0.8 ACP 增量兼容核验（HTTP 能力探测按远端声明透传 sessionCapabilities.close，记录 authMethods.custom）；诊断报告与 runDiagnostics 新增脱敏 capabilitiesSummary / httpCapabilities 行；设置页四语言诊断失败态联动 structuredError.suggestion 与 retryableHint；新增 scripts/remote-verify.cjs 与 npm run verify:remote（自动排除 ._* 元数据并清理远端临时目录），并在 release-check 中递归禁止 AppleDouble 文件泄漏。macOS 本机与 Linux 10.1.1.55 均通过全量 93 项测试与 release-check。",
+  "releaseNotes": "1.17.0：相较 1.16.0，修复远程工作区临时 profile（cindy-remote-*）泄漏与误识别为正式智能体的问题：listHermesProfiles 与 SSH 探测及设置页下拉框统一过滤 cindy-remote-*；临时 config.yaml 强制剥离 platforms 块防止抢占 api_server 端口或 bot token；准备远程工作区前自动回收超过 1 小时的孤儿 cindy-remote-* 目录（本机与 SSH 远端）；当配置的 profile 被重命名或删除时，设置页四语言提示并引导选择已有智能体。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",

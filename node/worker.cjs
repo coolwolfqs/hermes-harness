@@ -1224,7 +1224,7 @@ async function probeSsh(cfg) {
     else if (line.startsWith('ACP=')) acp = line.slice(4).trim();
     else if (line.startsWith('PROFILE=')) {
       const name = line.slice(8).trim();
-      if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && !profiles.includes(name)) profiles.push(name);
+      if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && !paths.isScratchProfileName(name) && !profiles.includes(name)) profiles.push(name);
     }
   }
   const checks = [];

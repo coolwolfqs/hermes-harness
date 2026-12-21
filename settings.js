@@ -40,6 +40,7 @@
       tokenSaveFailed: '保存 API Token 失败。',
       profileLabel: 'Hermes profile',
       profileHelp: '本机模式的 profile 名称，对应 ~/.hermes/profiles/<名称>；默认 cindy。',
+      profileMissingHint: function (name) { return '未找到智能体 "' + name + '"（可能已重命名或删除），请在上方下拉框选择已有智能体。'; },
       pathLabel: 'hermes 可执行文件路径（可选）',
       pathHelp: '留空自动查找（~/.local/bin、Homebrew、PATH）。填写绝对路径时，保存前会先运行 hermes --version 验证。',
       providerLabel: 'Cindy 供应商 ID（同步 base_url）',
@@ -245,6 +246,7 @@
       tokenSaveFailed: 'Could not save the API Token.',
       profileLabel: 'Hermes profile',
       profileHelp: 'Profile name for local mode, matching ~/.hermes/profiles/<name>; defaults to cindy.',
+      profileMissingHint: function (name) { return 'Profile "' + name + '" was not found (it may have been renamed or deleted); choose an existing profile above.'; },
       pathLabel: 'hermes executable path (optional)',
       pathHelp: 'Leave blank to search automatically (~/.local/bin, Homebrew, PATH). An absolute path is checked with hermes --version before saving.',
       providerLabel: 'Cindy provider ID (base_url sync)',
@@ -450,6 +452,7 @@
       tokenSaveFailed: 'API トークンの保存に失敗しました。',
       profileLabel: 'Hermes プロファイル',
       profileHelp: 'ローカルモードのプロファイル名（~/.hermes/profiles/<name>）。既定は cindy です。',
+      profileMissingHint: function (name) { return 'プロファイル "' + name + '" が見つかりません（名前変更または削除された可能性があります）。上のリストから既存のプロファイルを選択してください。'; },
       pathLabel: 'hermes 実行ファイルパス（任意）',
       pathHelp: '空欄なら自動検索します（~/.local/bin、Homebrew、PATH）。絶対パスを指定すると保存前に hermes --version で確認します。',
       providerLabel: 'Cindy プロバイダー ID（base_url 同期）',
@@ -655,6 +658,7 @@
       tokenSaveFailed: 'API 토큰을 저장하지 못했습니다.',
       profileLabel: 'Hermes 프로필',
       profileHelp: '로컬 모드의 프로필 이름(~/.hermes/profiles/<name>). 기본값은 cindy입니다.',
+      profileMissingHint: function (name) { return '프로필 "' + name + '"을(를) 찾을 수 없습니다(이름 변경 또는 삭제됨). 위 목록에서 기존 프로필을 선택하세요.'; },
       pathLabel: 'hermes 실행 파일 경로(선택)',
       pathHelp: '비워 두면 자동 검색합니다(~/.local/bin, Homebrew, PATH). 절대 경로를 입력하면 저장 전에 hermes --version으로 확인합니다.',
       providerLabel: 'Cindy 공급자 ID(base_url 동기화)',
@@ -1010,27 +1014,46 @@
     select.value = value;
   }
 
+  var SCRATCH_PROFILE_RE = /^cindy-remote-[a-f0-9]{12,32}$/;
+
   function fillProfileSelect(selected) {
     var current = selected !== undefined ? selected : ($('profile').value || 'cindy');
     var entries = [{ id: 'default', label: t.profileDefault }];
+    var found = false;
     for (var i = 0; i < localProfileCache.length; i++) {
       var item = localProfileCache[i];
-      if (!item || !item.id || item.id === 'default') continue;
+      if (!item || !item.id || SCRATCH_PROFILE_RE.test(item.id)) continue;
+      if (item.id === current && item.exists !== false) found = true;
+      if (item.id === 'default') continue;
       entries.push({ id: item.id, label: item.id });
     }
     setSelectOptions($('profile'), entries, current || 'cindy');
+    var help = $('profile-help');
+    if (help) {
+      var missing = localProfileCache.length > 0 && current && !found;
+      help.textContent = missing ? (t.profileHelp + ' ' + t.profileMissingHint(current)) : t.profileHelp;
+      if (missing) help.setAttribute('data-tone', 'warning'); else help.removeAttribute('data-tone');
+    }
   }
 
   function fillSshProfileSelect(selected) {
     var raw = selected !== undefined ? selected : ($('ssh-profile').value || '');
     var current = raw === 'default' ? '' : raw;
     var entries = [{ id: '', label: t.sshProfileDefault }];
+    var found = !current;
     for (var i = 0; i < sshProfileCache.length; i++) {
       var name = sshProfileCache[i];
-      if (!name || name === 'default') continue;
+      if (!name || name === 'default' || SCRATCH_PROFILE_RE.test(name)) continue;
+      if (name === current) found = true;
       entries.push({ id: name, label: name });
     }
     setSelectOptions($('ssh-profile'), entries, current);
+    var help = $('ssh-profile-help');
+    if (help) {
+      var missing = sshProfileCache.length > 0 && current && !found;
+      help.textContent = missing ? (t.sshProfileHelp + ' ' + t.profileMissingHint(current)) : t.sshProfileHelp;
+      if (missing) help.setAttribute('data-tone', 'warning'); else help.removeAttribute('data-tone');
+    }
   }
 
   function showProviderHint(text, tone) {

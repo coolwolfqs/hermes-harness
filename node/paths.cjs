@@ -225,6 +225,12 @@ function cindyDbCandidates(options) {
     .map(([file]) => file);
 }
 
+const SCRATCH_PROFILE_RE = /^cindy-remote-[a-f0-9]{12,32}$/;
+
+function isScratchProfileName(name) {
+  return typeof name === 'string' && SCRATCH_PROFILE_RE.test(name.trim());
+}
+
 /** Enumerate local Hermes profiles: default (root config) plus profiles/<name>. */
 function listHermesProfiles(options) {
   const out = [];
@@ -232,7 +238,7 @@ function listHermesProfiles(options) {
   out.push({ id: 'default', exists: fs.existsSync(rootConfig) });
   let entries = [];
   try { entries = fs.readdirSync(profilesRoot(options), { withFileTypes: true }); } catch { /* no profiles dir */ }
-  const names = entries.filter((entry) => entry.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(entry.name))
+  const names = entries.filter((entry) => entry.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(entry.name) && !isScratchProfileName(entry.name))
     .map((entry) => entry.name).sort();
   for (const name of names) {
     if (fs.existsSync(profileConfigPath(name, options))) out.push({ id: name, exists: true });
@@ -254,5 +260,7 @@ module.exports = {
   hermesExecutableCandidates,
   cindyDataDirs,
   cindyDbCandidates,
+  SCRATCH_PROFILE_RE,
+  isScratchProfileName,
   listHermesProfiles,
 };

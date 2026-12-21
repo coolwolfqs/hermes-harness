@@ -24,7 +24,7 @@ function patchConfigForRemoteWorkspace(text) {
   const out = [];
   let replaced = false;
   const removeKeys = new Set([
-    'platform_toolsets', 'plugins', '_default_plugins_installed', 'mcp_servers', 'hooks',
+    'platform_toolsets', 'platforms', 'plugins', '_default_plugins_installed', 'mcp_servers', 'hooks',
   ]);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -90,6 +90,25 @@ function ensureStandaloneGateway(lines) {
   lines.splice(start + 1, 0, indent + 'standalone: true');
 }
 
+function cleanupStaleScratchProfiles(profilesRoot, options) {
+  const maxAgeMs = options && typeof options.maxAgeMs === 'number' ? options.maxAgeMs : 60 * 60 * 1000;
+  const now = options && typeof options.now === 'number' ? options.now : Date.now();
+  let removed = 0;
+  let entries = [];
+  try { entries = fs.readdirSync(profilesRoot, { withFileTypes: true }); } catch { return 0; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !paths.isScratchProfileName(entry.name)) continue;
+    const full = path.join(profilesRoot, entry.name);
+    try {
+      const st = fs.statSync(full);
+      if (now - st.mtimeMs < maxAgeMs) continue;
+      fs.rmSync(full, { recursive: true, force: true });
+      removed += 1;
+    } catch { /* best effort */ }
+  }
+  return removed;
+}
+
 function prepareRemoteWorkspace(options) {
   const opts = options || {};
   const env = opts.env || process.env;
@@ -102,6 +121,7 @@ function prepareRemoteWorkspace(options) {
   }
   const profilesRoot = opts.profilesRoot || paths.profilesRoot(pathOpts);
   fs.mkdirSync(profilesRoot, { recursive: true, mode: 0o700 });
+  cleanupStaleScratchProfiles(profilesRoot, opts);
   // Hermes profile names are lowercase; an uppercase mkdtemp suffix would be
   // treated as the generic "custom" profile and miss the bootstrap record.
   const scratch = path.join(profilesRoot, 'cindy-remote-' + crypto.randomBytes(6).toString('hex'));
@@ -167,6 +187,7 @@ function isAllowedRemoteTool(toolName, hasSessionMcpServers) {
 module.exports = {
   sourceProfileDir,
   patchConfigForRemoteWorkspace,
+  cleanupStaleScratchProfiles,
   prepareRemoteWorkspace,
   isAllowedRemoteTool,
 };
