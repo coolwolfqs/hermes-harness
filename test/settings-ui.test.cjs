@@ -715,9 +715,16 @@ test('settings page renders failure states for actions, provider load, config lo
   const failAll = buildSettingsHarness({
     fail: ['provider-list', 'model-cache-status', 'sync-history', 'list-backups', 'diagnostics-history',
       'sync-preview', 'env-probe', 'run-diagnostics', 'sync-now', 'refresh-model-catalog',
-      'clear-sync-history', 'clear-diagnostics-history', 'clear-sync-history', 'list-backups'],
+      'clear-sync-history', 'clear-diagnostics-history', 'clear-sync-history', 'list-backups',
+      'connection-health', 'discover-setup'],
   });
   await failAll.waitFor(() => failAll.requests.some((r) => r.type === 'provider-list') && failAll.elements['model-cache-status'].getAttribute('data-tone') === 'error', 'failure init');
+  await failAll.waitFor(() => failAll.elements['health-state'].getAttribute('data-tone') === 'error', 'health failure state');
+  assert.match(failAll.elements['health-summary'].textContent, /连接不可用/);
+  await failAll.elements['detect-setup-btn'].click();
+  await failAll.waitFor(() => failAll.elements['setup-status'].getAttribute('data-tone') === 'error', 'setup discover failure');
+  assert.match(failAll.elements['setup-status'].textContent, /自动探测失败/);
+  assert.equal(failAll.elements['use-recommended-btn'].disabled, true);
   assert.equal(failAll.elements['provider-hint'].hidden, false);
   assert.equal(failAll.elements['provider-hint'].getAttribute('data-tone'), 'error');
   assert.match(failAll.elements['backup-list'].textContent, /读取配置备份失败/);

@@ -57,5 +57,17 @@ test('status cache separates configs, redacts values and uses success/failure/up
 
   fs.writeFileSync(file, '{broken json');
   assert.deepEqual(cache.get(localKey, { file, now: t0 }).record, null);
+
+  // Structurally invalid records are ignored and a later set rewrites a valid file.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, records: {
+    ['a'.repeat(32)]: { storedAt: 'not-a-time', result: { ok: true } },
+    ['b'.repeat(32)]: { storedAt: t0, result: 'broken' },
+  } }));
+  assert.deepEqual(cache.get('a'.repeat(32), { file, now: t0 }).record, null);
+  assert.deepEqual(cache.get('b'.repeat(32), { file, now: t0 }).record, null);
+  cache.set(localKey, { ok: true, mode: 'local', output: 'recovered' }, { file, now: t0 });
+  const rewritten = cache.readCache(file);
+  assert.equal(rewritten.version, cache.CACHE_VERSION);
+  assert.equal(rewritten.records[localKey].result.output, 'recovered');
   fs.rmSync(dir, { recursive: true, force: true });
 });

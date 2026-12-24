@@ -267,6 +267,93 @@ setTimeout(() => {
   }
 });
 
+test('worker status times out slow Hermes CLI checks with a retryable error and reuses the failure cache', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const log = path.join(dir, 'slow-status.log');
+  const bin = path.join(dir, 'hermes-slow');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'START ' + JSON.stringify(args) + '\\n');
+setTimeout(() => { console.log('Hermes Agent v1.2.3'); process.exit(0); }, 3000);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings,
+    HERMES_HARNESS_CLI_TIMEOUT_MS: '800', HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS: '800',
+  });
+  try {
+    const started = Date.now();
+    const first = await worker.call('status');
+    const elapsed = Date.now() - started;
+    assert.equal(first.result.ok, false);
+    assert.equal(first.result.errorCode, 'timeout');
+    assert.equal(first.result.retryable, true);
+    assert.match(first.result.error, /timed out/i);
+    assert.equal(first.result.cache.hit, false);
+    assert.ok(first.result.timings.versionMs >= 600 && first.result.timings.versionMs < 2000, String(first.result.timings.versionMs));
+    assert.ok(first.result.timings.acpCheckMs >= 600 && first.result.timings.acpCheckMs < 2000, String(first.result.timings.acpCheckMs));
+    assert.ok(elapsed < 2500, 'status timeout should be bounded, took ' + elapsed + 'ms');
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 2);
+
+    const cached = await worker.call('status');
+    assert.equal(cached.result.ok, false);
+    assert.equal(cached.result.errorCode, 'timeout');
+    assert.equal(cached.result.cache.hit, true);
+    assert.equal(cached.result.cache.source, 'memory');
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, 2);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker status coalesces concurrent live checks and reuses disk cache after restart', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const log = path.join(dir, 'concurrent-status.log');
+  const bin = path.join(dir, 'hermes-concurrent');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, 'ARGV ' + JSON.stringify(args) + '\\n');
+setTimeout(() => {
+  if (args.includes('--version')) console.log('Hermes Agent v1.2.3');
+  else console.log('Hermes ACP check OK');
+}, 260);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const env = { HOME: home, HERMES_HARNESS_SETTINGS: settings };
+  const firstWorker = spawnWorker(env);
+  try {
+    const results = await Promise.all([0, 1, 2, 3].map(() => firstWorker.call('status')));
+    for (const item of results) {
+      assert.equal(item.result.ok, true);
+      assert.match(item.result.output, /v1\.2\.3/);
+    }
+    const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 2, 'concurrent status calls must share one pair of live CLI checks');
+  } finally {
+    firstWorker.stop();
+  }
+  const secondWorker = spawnWorker(env);
+  try {
+    const fromDisk = await secondWorker.call('status');
+    assert.equal(fromDisk.result.ok, true);
+    assert.equal(fromDisk.result.cache.hit, true);
+    assert.equal(fromDisk.result.cache.source, 'disk');
+    assert.equal(fromDisk.result.cache.stale, false);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, 2);
+  } finally {
+    secondWorker.stop();
+  }
+});
+
 test('worker status detects a live Hermes update marker immediately and reports actionable diagnostics', async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');

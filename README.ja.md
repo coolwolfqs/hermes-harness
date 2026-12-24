@@ -15,14 +15,14 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 ## 設定
 
-設定はプラットフォームのユーザーデータディレクトリに保存されます（macOS `~/Library/Application Support/cindy-hermes/settings.json`、Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` または `~/.local/share/cindy-hermes/settings.json`、Windows `%APPDATA%\cindy-hermes\settings.json`。権限 0600、シークレットなし）。パス上書き: `HERMES_HARNESS_SETTINGS`（設定ファイル）、`HERMES_HARNESS_RUNTIME`（ランタイムブリッジファイル）、`HERMES_HARNESS_DATA_DIR`（プラグインデータディレクトリ）、`HERMES_HOME`（Hermes ルート、既定 `~/.hermes`）。プラットフォームパスがまだ存在しない場合は旧 `~/.local/share/cindy-hermes/settings.json` も継続利用します。
+設定はプラットフォームのユーザーデータディレクトリに保存されます（macOS `~/Library/Application Support/cindy-hermes/settings.json`、Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` または `~/.local/share/cindy-hermes/settings.json`、Windows `%APPDATA%\cindy-hermes\settings.json`。権限 0600、シークレットなし）。同じディレクトリにマスク済みの状態キャッシュ `status-cache.json` も保存されます（状態要約と所要時間のみ、Token は含みません）。パス上書き: `HERMES_HARNESS_SETTINGS`（設定ファイル）、`HERMES_HARNESS_RUNTIME`（ランタイムブリッジファイル）、`HERMES_HARNESS_DATA_DIR`（プラグインデータディレクトリ）、`HERMES_HOME`（Hermes ルート、既定 `~/.hermes`）。状態確認のタイムアウトは既定で `hermes --version` が 8 秒、`acp --check` が 10 秒で、`HERMES_HARNESS_CLI_TIMEOUT_MS` / `HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS` でミリ秒指定して上書きできます。プラットフォームパスがまだ存在しない場合は旧 `~/.local/share/cindy-hermes/settings.json` も継続利用します。
 
 | フィールド | 既定値 | 説明 |
 |---|---|---|
 | `mode` | `local` | `local` / `ssh` / `http` |
 | `profile` | `cindy` | ローカルモードのプロファイル。`default` は Hermes デフォルトプロファイル（`-p` なし） |
 | `hermesPath` | 空 | `hermes` 実行ファイルの絶対パス（任意）。保存前に `hermes --version` で確認 |
-| `cindyProviderId` | 空 | Hermes プロファイルへ同期する Cindy プロバイダー ID。空は自動一致（Hermes プロファイルの `model.provider`、次に設定済みプロバイダー、最後に `newapi`/最初の有効なプロバイダー） |
+| `cindyProviderId` | 空 | Hermes プロファイルへ同期する Cindy プロバイダー ID。空は自動一致（Hermes プロファイルの `model.provider`、次に設定済みプロバイダー、最後に最初の有効なプロバイダー。利用可能なプロバイダーがなければ同期をスキップ） |
 | `syncScope` | `url` | 同期範囲: `url` は URL のみ、`url+models` はチャットモデル一覧も同期、`full` は既定モデルも補正 |
 | `sshHost` | 空 | SSH ターゲット（`user@host`）。SSH モードでは必須 |
 | `sshCwd` | 空 | リモートのセッション作業ディレクトリ（絶対パス）。空なら SSH でリモート `$HOME` を解決 |
@@ -37,9 +37,15 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 保存設定がない場合、旧環境変数（`HERMES_MODE`、`HERMES_PROFILE`、`HERMES_ACP_HOST`、`HERMES_REMOTE_CWD`、`HERMES_BINARY`、`HERMES_BASE_URL`）もフォールバックとして使えます。保存設定が優先されます。HTTP API Token は設定ファイルに保存されず、設定ページで入力して Cindy のシークレット保管庫に保存します。
 
-`hermes_status` ツールは利用可否と ACP 依存関係を再確認し、エンジン状態と権限モードを Cindy に報告します。`sync` には `status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl`、`error` などの構造化診断が含まれ、設定ページにも最新の同期結果が表示されます。ローカルと SSH のモデル一覧は worker が短命な Hermes ACP セッションを起動し、`session/new` が返すモデル一覧を読み取ります（SSH は先にリモート `$HOME` を解決）。モデルカタログはプラグインデータディレクトリの `model-cache.json`（権限 0600、認証情報なし）に保存されます。ローカル/SSH の ACP キャッシュは 30 分、HTTP API キャッシュは 5 分が有効期限です。再起動した worker はディスクキャッシュをすぐに再利用します。さらに worker は TTL 期限に合わせてバックグラウンド更新を自動スケジュールし、失敗時はバックオフ後に再試行します。更新中も古い一覧を返し、更新失敗や空のカタログが返った場合は旧キャッシュへフォールバックします。設定ページと `hermes_status` はキャッシュの取得元、更新日時、モデル数、有効/更新待ち状態を表示します。設定ページには「モデル一覧を更新」ボタンもあり、TTL や失敗バックオフを無視してカタログを強制再取得し、取得したモデル一覧を表示します。更新に失敗した場合は旧キャッシュを保持します。プラグインはプロファイルの `.env` 認証情報を読みません。HTTP API モードでは `baseUrl` + Token 設定後に worker ブリッジ経由で `/api/model/options` を読み、Bearer Token で `/health` と `/v1/capabilities` を確認します。平文 `http://` は設定ページで明示的に確認しない限り拒否されます。ローカル HTTP ブリッジは `/health`、`/api/*`、`/v1/*` のみ許可し、パストラバーサル・バックスラッシュ・エンコードされたトラバーサルを拒否します。リモート API のエラーメッセージはマスクされ、SSE イベントバッファは 1 MiB 上限です。SSH ターゲットは先頭ハイフンを拒否し、角括弧 IPv6 ホストに対応し、`ssh` 起動前に防御的なホスト検証を行います。HTTP API の確認とモデルカタログ要求は、一時的なネットワークエラー、HTTP 429、5xx を最大 3 回再試行し、認証エラーは即時に返します。HTTP ACP モードでは選択モデルが対応を表明した推論レベルから選択肢を生成し、ストリームの思考イベントを `agent_thought_chunk` 更新に、ツール進捗イベントを実行中の `tool_call_update` 通知に変換し、`/api/model/options` が一時的に使えない場合は保存済みモデルキャッシュへフォールバックします。
+`hermes_status` ツールは利用可否と ACP 依存関係を確認し、エンジン状態と権限モードを Cindy に報告します。状態確認は `status-cache.json` またはメモリキャッシュを接続設定と Token の一方向ダイジェストで分けたキーで読みます。成功結果は 5 分、失敗結果は 30 秒、Hermes 更新ロックは 15 秒有効です。`status { refresh: true }` と設定ページの「再確認」「ヘルスを更新」は強制的にライブ確認します。初回確認では `hermes --version` と `hermes acp --check` を並行実行し、同じ接続の同時リクエストは single-flight で 1 回にまとめ、期限切れの成功キャッシュは旧結果を先に返してバックグラウンド更新します。`.hermes-update-in-progress` マーカーや CLI の更新ロック文言を検出すると、`hermes-update-in-progress`（`retryable: true`、提案 `hermes-update`）を即時返し、完全なタイムアウトを待たず更新プロセスも終了しません。返却される `timings` にはマスク済みの `versionMs` / `acpCheckMs` / `totalMs` が含まれます。`sync` には `status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl`、`error` などの構造化診断が含まれ、設定ページにも最新の同期結果が表示されます。ローカルと SSH のモデル一覧は worker が短命な Hermes ACP セッションを起動し、`session/new` が返すモデル一覧を読み取ります（SSH は先にリモート `$HOME` を解決）。モデルカタログはプラグインデータディレクトリの `model-cache.json`（権限 0600、認証情報なし）に保存されます。ローカル/SSH の ACP キャッシュは 30 分、HTTP API キャッシュは 5 分が有効期限です。再起動した worker はディスクキャッシュをすぐに再利用します。さらに worker は TTL 期限に合わせてバックグラウンド更新を自動スケジュールし、失敗時はバックオフ後に再試行します。更新中も古い一覧を返し、更新失敗や空のカタログが返った場合は旧キャッシュへフォールバックします。設定ページと `hermes_status` はキャッシュの取得元、更新日時、モデル数、有効/更新待ち状態を表示します。設定ページには「モデル一覧を更新」ボタンもあり、TTL や失敗バックオフを無視してカタログを強制再取得し、取得したモデル一覧を表示します。更新に失敗した場合は旧キャッシュを保持します。プラグインはプロファイルの `.env` 認証情報を読みません。HTTP API モードでは `baseUrl` + Token 設定後に worker ブリッジ経由で `/api/model/options` を読み、Bearer Token で `/health` と `/v1/capabilities` を確認します。平文 `http://` は設定ページで明示的に確認しない限り拒否されます。ローカル HTTP ブリッジは `/health`、`/api/*`、`/v1/*` のみ許可し、パストラバーサル・バックスラッシュ・エンコードされたトラバーサルを拒否します。リモート API のエラーメッセージはマスクされ、SSE イベントバッファは 1 MiB 上限です。SSH ターゲットは先頭ハイフンを拒否し、角括弧 IPv6 ホストに対応し、`ssh` 起動前に防御的なホスト検証を行います。HTTP API の確認とモデルカタログ要求は、一時的なネットワークエラー、HTTP 429、5xx を最大 3 回再試行し、認証エラーは即時に返します。HTTP ACP モードでは選択モデルが対応を表明した推論レベルから選択肢を生成し、ストリームの思考イベントを `agent_thought_chunk` 更新に、ツール進捗イベントを実行中の `tool_call_update` 通知に変換し、`/api/model/options` が一時的に使えない場合は保存済みモデルキャッシュへフォールバックします。
 
-ロジックページはプロバイダー同期、ブリッジ設定、状態公開を直列化し、起動・設定保存・状態ツール・定期確認が互いに上書きしないようにします。定期同期は 60 秒ベースのジッター付き間隔で、失敗時は指数バックオフ（最大 30 分）、成功後にリセットされます。HTTP モードはセッション作成、モデルカタログ、承認、キャンセル要求にタイムアウトを設け、SSE ストリームには接続とアイドルのタイムアウトを設けます。セッションキャンセル時は SSE を中断し、ベストエフォートで `/v1/runs/{id}/stop` を呼び出します。承認プロンプトはタイムアウトすると既定で拒否されます。
+ロジックページはプロバイダー同期、ブリッジ設定、状態公開、状態確認を直列化し、起動・設定保存・状態ツール・定期確認が互いに上書きしないようにします。定期同期と状態更新はジッター付き間隔を使い、連続失敗時は指数バックオフしつつ最後の利用可能な結果を保持します。HTTP モードはセッション作成、モデルカタログ、承認、キャンセル要求にタイムアウトを設け、SSE ストリームには接続とアイドルのタイムアウトを設けます。セッションキャンセル時は SSE を中断し、ベストエフォートで `/v1/runs/{id}/stop` を呼び出します。承認プロンプトはタイムアウトすると既定で拒否されます。
+
+## クイック接続と接続ヘルス
+
+- 設定ページ上部に現在のホスト名、profile、チャネルの要約を表示します。**クイック接続**では「ローカル Hermes を自動検出」と「推奨設定を使用してテスト」を提供します。検出はローカルのパス、Hermes 設定、profile 一覧だけを読み、Hermes CLI を起動しません。推奨 profile は既存の `cindy`、次に `default`、次に最初の既存 profile を優先します。
+- **保存してテスト**はフォームと接続（パス/profile、基本状態、モデル検出可否）を先に検証し、成功した場合だけ保存します。失敗時は入力内容を保持し、項目ごとの結果、エラーコード、ローカライズされた修復ヒントを表示して保存しません。詳細項目（Hermes パス、同期範囲、プレビュー同期）は既定で折りたたまれ、**ワンクリック保守**に環境再検出、モデル一覧更新、同期プレビュー、バックアップ表示/復元をまとめています。プラグインは Hermes のソース変更、Hermes プロセスの終了、システムプロキシ/DNS/TLS の変更、更新ロックの削除を一切行いません。
+- **接続ヘルス**パネルは Hermes、profile、Gateway、モデルキャッシュ、プロバイダー同期、更新ロックを集約し、前回成功時刻、次回自動更新時刻、最近の失敗理由を表示します。状態は `healthy` / `degraded` / `blocked` の 3 段階で、ローカライズされた次の手順を示します。「ヘルスを更新」はライブ状態確認とローカル Gateway の再確認を強制します。ヘルスと診断は既定で外部ネットワークへ接続せず、完全な確認はユーザーが「診断を実行」をクリックしたときだけ実行されます。
 
 ## リモート呼び出し（同一アカウント）
 
@@ -59,7 +65,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 
 ## Cindy プロバイダー同期
 
-プラグイン常駐中は、Cindy ローカル `custom_providers` テーブル（読み取り専用）から選択したプロバイダーを取得します。設定ページのプロバイダー一覧は `listCindyProviders` から取得し、既定の自動一致は Hermes プロファイルの `model.provider`（ID または表示名で一致）、次に設定済みプロバイダー、最後に `newapi` または最初の有効なプロバイダーへフォールバックします。、`baseUrl` を正として Hermes プロファイル `config.yaml` の `model.base_url`（プロファイルがそのプロバイダーを使う場合）と `providers.<id>.base_url` を更新します。同期はプラグイン起動、モデルピッカー更新、設定保存、有効期間中 60 秒ごとに実行されます。URL のみ同期し、API キーは Hermes プロファイル自身の `.env` に残します。
+プラグイン常駐中は、Cindy ローカル `custom_providers` テーブル（読み取り専用）から選択したプロバイダーを取得します。設定ページのプロバイダー一覧は `listCindyProviders` から取得し、既定の自動一致は Hermes プロファイルの `model.provider`（ID または表示名で一致）、次に設定済みプロバイダー、最後に最初の有効なプロバイダーへフォールバックします。Cindy に利用可能なプロバイダーがない場合はエラーにせず `skipped`（`no-provider-configured`）を返します。そのプロバイダー行だけを読み取り専用で読み、`baseUrl` を正として Hermes プロファイル `config.yaml` の `model.base_url`（プロファイルがそのプロバイダーを使う場合）と `providers.<id>.base_url` を更新します。同期はプラグイン起動、モデルピッカー更新、設定保存、有効期間中 60 秒ごとに実行されます。URL のみ同期し、API キーは Hermes プロファイル自身の `.env` に残します。
 
 同期の堅牢化: worker は読み取り前に `custom_providers` テーブルと `runtimes` 列を確認し、`cindy-db-not-found`、`cindy-schema-unsupported`、`provider-base-url-invalid` などのエラーを区別します。SQLite は読み取り専用で開き `busy_timeout` を設定します。YAML 書き戻しは引用符付きスカラー、末尾コメント、CRLF に対応し、改行スタイル、ファイル権限、同時変更のリトライを保持します。失敗時は `config-busy` / `config-write-failed` を返し、元ファイルを壊しません。
 
@@ -94,6 +100,7 @@ Hermes Agent を Cindy の実行エンジン（ACP）として動かします。
 - 結果は `[OK]` / `[FAIL]` で表示され、「診断レポートをコピー」と「診断レポートを保存」ボタンがあります。保存するとマスク済みレポートを `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt` としてダウンロードします。
 - 失敗したチェック項目ごとに実行可能なローカライズ済みの修復ヒント（HTTPS への変更または平文 HTTP リスク確認、Token の再保存、既存 profile の選択、SSH リモート hermes パスの設定、Cindy モデルプロバイダー設定の確認など）を生成し、結果パネルとレポートの両方に表示します。
 - 直近 10 回の診断はマスク済み要約としてプラグインデータディレクトリの `diagnostics-history.json`（権限 0600）に保存され、設定ページの「診断履歴」パネルと消去ボタンから確認できます。各履歴のマスク済みレポートを展開表示でき、「診断レポートをコピー/保存」ボタンを再利用できます。
+- レポートには分項の所要時間 `timings`、更新ロック状態 `updateLock`、モデルキャッシュ状態 `modelCache` も含まれ、提案は起動の遅さ、ネットワーク/TLS/プロキシ、更新ロック、Cindy プロバイダー未設定、モデルキャッシュの期限切れをカバーし、4 言語の実行可能なヒントを提供します。
 - レポートはプレーンテキストで、プラグインバージョン、生成時刻、モード、ターゲット、チェック項目、エラーコードを含みます。出力前に Bearer Token、`sk-*` 形式のシークレット、`api_key` / `token` / `secret` / `password` の代入、URL 内埋め込み認証情報をマスクし、設定 Token や秘密鍵の内容は含めません。
 
 ## プロファイル自動検出と環境確認

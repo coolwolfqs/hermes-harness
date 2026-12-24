@@ -15,14 +15,14 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 ## 설정
 
-설정은 플랫폼 사용자 데이터 디렉터리에 저장됩니다(macOS `~/Library/Application Support/cindy-hermes/settings.json`, Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 또는 `~/.local/share/cindy-hermes/settings.json`, Windows `%APPDATA%\cindy-hermes\settings.json`; 권한 0600, 비밀 정보 없음). 경로 재정의: `HERMES_HARNESS_SETTINGS`(설정 파일), `HERMES_HARNESS_RUNTIME`(런타임 브리지 파일), `HERMES_HARNESS_DATA_DIR`(플러그인 데이터 디렉터리), `HERMES_HOME`(Hermes 루트, 기본 `~/.hermes`). 플랫폼 경로가 아직 없으면 기존 `~/.local/share/cindy-hermes/settings.json`도 계속 사용합니다.
+설정은 플랫폼 사용자 데이터 디렉터리에 저장됩니다(macOS `~/Library/Application Support/cindy-hermes/settings.json`, Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 또는 `~/.local/share/cindy-hermes/settings.json`, Windows `%APPDATA%\cindy-hermes\settings.json`; 권한 0600, 비밀 정보 없음). 같은 디렉터리에 마스킹된 상태 캐시 `status-cache.json`도 저장됩니다(상태 요약과 소요 시간만 있으며 Token은 없음). 경로 재정의: `HERMES_HARNESS_SETTINGS`(설정 파일), `HERMES_HARNESS_RUNTIME`(런타임 브리지 파일), `HERMES_HARNESS_DATA_DIR`(플러그인 데이터 디렉터리), `HERMES_HOME`(Hermes 루트, 기본 `~/.hermes`). 상태 확인 타임아웃은 기본적으로 `hermes --version` 8초, `acp --check` 10초이며 `HERMES_HARNESS_CLI_TIMEOUT_MS` / `HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS`로 밀리초 단위 재정의할 수 있습니다. 플랫폼 경로가 아직 없으면 기존 `~/.local/share/cindy-hermes/settings.json`도 계속 사용합니다.
 
 | 필드 | 기본값 | 설명 |
 |---|---|---|
 | `mode` | `local` | `local` / `ssh` / `http` |
 | `profile` | `cindy` | 로컬 모드 프로필. `default`는 Hermes 기본 프로필(`-p` 없음) |
 | `hermesPath` | 비어 있음 | `hermes` 실행 파일의 절대 경로(선택). 저장 전에 `hermes --version`으로 확인 |
-| `cindyProviderId` | 비어 있음 | Hermes 프로필로 동기화할 Cindy 공급자 ID. 비어 있으면 자동 일치(Hermes 프로필 `model.provider`, 다음 설정된 공급자, 마지막으로 `newapi`/첫 번째 유효 공급자) |
+| `cindyProviderId` | 비어 있음 | Hermes 프로필로 동기화할 Cindy 공급자 ID. 비어 있으면 자동 일치(Hermes 프로필 `model.provider`, 다음 설정된 공급자, 마지막으로 첫 번째 유효 공급자. 사용 가능한 공급자가 없으면 동기화를 건너뜀) |
 | `syncScope` | `url` | 동기화 범위: `url`은 URL만, `url+models`는 채팅 모델 목록도, `full`은 기본 모델도 보정 |
 | `sshHost` | 비어 있음 | SSH 대상(`user@host`). SSH 모드에서 필수 |
 | `sshCwd` | 비어 있음 | 원격 세션 작업 디렉터리(절대 경로). 비우면 SSH로 원격 `$HOME` 확인 |
@@ -37,9 +37,15 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 저장된 설정이 없을 때 레거시 환경 변수(`HERMES_MODE`, `HERMES_PROFILE`, `HERMES_ACP_HOST`, `HERMES_REMOTE_CWD`, `HERMES_BINARY`, `HERMES_BASE_URL`)도 대체 값으로 사용됩니다. 저장 설정이 우선합니다. HTTP API Token은 설정 파일에 저장되지 않으며 설정 페이지에서 입력해 Cindy 보안 저장소에 저장합니다.
 
-`hermes_status` 도구는 사용 가능 여부와 ACP 의존성을 다시 확인하고 엔진 상태와 권한 모드를 Cindy에 보고합니다. `sync`에는 `status`(`ok` / `error`), `ok`, `lastAttemptAt`, `lastSuccessAt`, `failureCount`, `lastError`, `nextCheckAt`, `providerId`, `baseUrl`, `error` 등의 구조화 진단이 포함되며 설정 페이지에도 최근 동기화 결과가 표시됩니다. 로컬과 SSH 모델 목록은 worker가 짧은 수명의 Hermes ACP 세션을 시작해 `session/new`가 반환한 모델 목록을 읽습니다(SSH는 먼저 원격 `$HOME` 확인). 모델 카탈로그는 플러그인 데이터 디렉터리의 `model-cache.json`(권한 0600, 자격 증명 없음)에 저장됩니다. 로컬/SSH ACP 캐시는 30분, HTTP API 캐시는 5분 동안 유효합니다. 재시작한 worker는 디스크 캐시를 즉시 재사용합니다. worker는 TTL 만료 시점에 맞춰 백그라운드 새로고침을 자동 예약하고 실패한 새로고침은 백오프 후 재시도합니다. 새로고침 중에도 이전 목록을 반환하며, 새로고침 실패나 빈 카탈로그 응답 시 이전 캐시로 대체합니다. 설정 페이지와 `hermes_status`는 캐시 출처, 업데이트 시간, 모델 수, 최신/새로고침 대기 상태를 표시합니다. 설정 페이지에는 “모델 목록 새로고침” 버튼도 있어 TTL과 실패 백오프를 무시하고 모델 카탈로그를 강제로 다시 가져와 발견된 모델 목록을 표시하며, 새로고침 실패 시 이전 캐시를 유지합니다. 플러그인은 프로필 `.env` 자격 증명을 읽지 않습니다. HTTP API 모드는 `baseUrl` + Token을 설정한 뒤 worker 브리지를 통해 `/api/model/options`를 읽고 Bearer Token으로 `/health`와 `/v1/capabilities`를 확인합니다. 평문 `http://`는 설정 페이지에서 명시적으로 확인하지 않으면 거부됩니다. 로컬 HTTP 브리지는 `/health`, `/api/*`, `/v1/*`만 허용하며 경로 순회, 백슬래시, 인코딩된 순회 경로를 거부합니다. 원격 API 오류 메시지는 마스킹되고 SSE 이벤트 버퍼는 1 MiB로 제한됩니다. SSH 대상은 선행 하이픈을 거부하고 대괄호 IPv6 호스트를 지원하며 `ssh` 실행 전에 방어적 호스트 검사를 수행합니다. HTTP API 확인과 모델 카탈로그 요청은 일시적 네트워크 오류, HTTP 429, 5xx를 최대 3회 재시도하며 인증 오류는 즉시 반환합니다. HTTP ACP 모드에서는 선택한 모델이 지원한다고 알린 추론 수준만 선택지로 표시하고, 스트림 사고 이벤트를 `agent_thought_chunk` 업데이트로, 도구 진행 이벤트를 실행 중 `tool_call_update` 알림으로 변환하며, `/api/model/options`를 일시적으로 사용할 수 없을 때 저장된 모델 캐시로 대체합니다.
+`hermes_status` 도구는 사용 가능 여부와 ACP 의존성을 확인하고 엔진 상태와 권한 모드를 Cindy에 보고합니다. 상태 확인은 연결 설정과 일방향 Token 다이제스트로 구분한 키로 `status-cache.json` 또는 메모리 캐시를 읽습니다. 성공 결과는 5분, 실패 결과는 30초, Hermes 업데이트 잠금은 15초 동안 유효합니다. `status { refresh: true }`와 설정 페이지의 다시 확인/상태 새로고침은 강제로 실시간 확인합니다. 첫 확인은 `hermes --version`과 `hermes acp --check`를 병렬 실행하고, 같은 연결의 동시 요청은 single-flight로 한 번만 실행하며, 만료된 성공 캐시는 이전 결과를 먼저 반환하고 백그라운드에서 새로고침합니다. `.hermes-update-in-progress` 마커나 CLI 업데이트 잠금 문구를 감지하면 전체 타임아웃을 기다리지 않고 즉시 `hermes-update-in-progress`(`retryable: true`, 제안 `hermes-update`)를 반환하며 업데이트 프로세스를 종료하지 않습니다. 반환되는 `timings`에는 마스킹된 `versionMs` / `acpCheckMs` / `totalMs`가 포함됩니다. `sync`에는 `status`(`ok` / `error`), `ok`, `lastAttemptAt`, `lastSuccessAt`, `failureCount`, `lastError`, `nextCheckAt`, `providerId`, `baseUrl`, `error` 등의 구조화 진단이 포함되며 설정 페이지에도 최근 동기화 결과가 표시됩니다. 로컬과 SSH 모델 목록은 worker가 짧은 수명의 Hermes ACP 세션을 시작해 `session/new`가 반환한 모델 목록을 읽습니다(SSH는 먼저 원격 `$HOME` 확인). 모델 카탈로그는 플러그인 데이터 디렉터리의 `model-cache.json`(권한 0600, 자격 증명 없음)에 저장됩니다. 로컬/SSH ACP 캐시는 30분, HTTP API 캐시는 5분 동안 유효합니다. 재시작한 worker는 디스크 캐시를 즉시 재사용합니다. worker는 TTL 만료 시점에 맞춰 백그라운드 새로고침을 자동 예약하고 실패한 새로고침은 백오프 후 재시도합니다. 새로고침 중에도 이전 목록을 반환하며, 새로고침 실패나 빈 카탈로그 응답 시 이전 캐시로 대체합니다. 설정 페이지와 `hermes_status`는 캐시 출처, 업데이트 시간, 모델 수, 최신/새로고침 대기 상태를 표시합니다. 설정 페이지에는 “모델 목록 새로고침” 버튼도 있어 TTL과 실패 백오프를 무시하고 모델 카탈로그를 강제로 다시 가져와 발견된 모델 목록을 표시하며, 새로고침 실패 시 이전 캐시를 유지합니다. 플러그인은 프로필 `.env` 자격 증명을 읽지 않습니다. HTTP API 모드는 `baseUrl` + Token을 설정한 뒤 worker 브리지를 통해 `/api/model/options`를 읽고 Bearer Token으로 `/health`와 `/v1/capabilities`를 확인합니다. 평문 `http://`는 설정 페이지에서 명시적으로 확인하지 않으면 거부됩니다. 로컬 HTTP 브리지는 `/health`, `/api/*`, `/v1/*`만 허용하며 경로 순회, 백슬래시, 인코딩된 순회 경로를 거부합니다. 원격 API 오류 메시지는 마스킹되고 SSE 이벤트 버퍼는 1 MiB로 제한됩니다. SSH 대상은 선행 하이픈을 거부하고 대괄호 IPv6 호스트를 지원하며 `ssh` 실행 전에 방어적 호스트 검사를 수행합니다. HTTP API 확인과 모델 카탈로그 요청은 일시적 네트워크 오류, HTTP 429, 5xx를 최대 3회 재시도하며 인증 오류는 즉시 반환합니다. HTTP ACP 모드에서는 선택한 모델이 지원한다고 알린 추론 수준만 선택지로 표시하고, 스트림 사고 이벤트를 `agent_thought_chunk` 업데이트로, 도구 진행 이벤트를 실행 중 `tool_call_update` 알림으로 변환하며, `/api/model/options`를 일시적으로 사용할 수 없을 때 저장된 모델 캐시로 대체합니다.
 
-로직 페이지는 공급자 동기화, 브리지 설정, 상태 게시를 직렬화해 시작, 설정 저장, 상태 도구, 주기적 확인이 서로 덮어쓰지 않도록 합니다. 주기적 동기화는 60초 기준 지터 간격이며 실패 시 지수 백오프(최대 30분), 성공 후 초기화됩니다. HTTP 모드는 세션 생성, 모델 카탈로그, 승인, 취소 요청에 타임아웃을 적용하고 SSE 스트림에는 연결과 유휴 타임아웃을 둡니다. 세션 취소 시 SSE를 중단하고 가능한 한 `/v1/runs/{id}/stop`을 호출합니다. 승인 프롬프트는 타임아웃 시 기본적으로 거부됩니다.
+로직 페이지는 공급자 동기화, 브리지 설정, 상태 게시, 상태 확인을 직렬화해 시작, 설정 저장, 상태 도구, 주기적 확인이 서로 덮어쓰지 않도록 합니다. 주기적 동기화와 상태 새로고침은 지터 간격을 사용하고 연속 실패 시 지수 백오프하면서 마지막으로 사용 가능한 결과를 유지합니다. HTTP 모드는 세션 생성, 모델 카탈로그, 승인, 취소 요청에 타임아웃을 적용하고 SSE 스트림에는 연결과 유휴 타임아웃을 둡니다. 세션 취소 시 SSE를 중단하고 가능한 한 `/v1/runs/{id}/stop`을 호출합니다. 승인 프롬프트는 타임아웃 시 기본적으로 거부됩니다.
+
+## 빠른 연결 및 연결 상태
+
+- 설정 페이지 상단에 현재 호스트명, profile, 채널 요약을 표시합니다. **빠른 연결**은 로컬 Hermes 자동 감지와 권장 설정 사용 및 테스트를 제공합니다. 감지는 로컬 경로, Hermes 설정, profile 목록만 읽고 Hermes CLI를 실행하지 않습니다. 권장 profile은 기존 `cindy`, 다음 `default`, 다음 첫 번째 기존 profile을 우선합니다.
+- **저장 및 테스트**는 폼과 연결(경로/profile, 기본 상태, 모델 검색 가능 여부)을 먼저 검증하고 통과한 경우에만 저장합니다. 실패하면 입력을 유지하고 항목별 결과, 오류 코드, 현지화된 수정 제안을 표시하며 저장하지 않습니다. 고급 항목(Hermes 경로, 동기화 범위, 미리보기 동기화)은 기본적으로 접혀 있고, **원클릭 유지관리**에 환경 다시 감지, 모델 목록 새로고침, 동기화 미리보기, 백업 보기/복원을 모았습니다. 플러그인은 Hermes 소스 수정, Hermes 프로세스 종료, 시스템 프록시/DNS/TLS 변경, 업데이트 잠금 삭제를 하지 않습니다.
+- **연결 상태** 패널은 Hermes, profile, Gateway, 모델 캐시, 공급자 동기화, 업데이트 잠금을 요약하고 마지막 성공 시간, 다음 자동 새로고침 시간, 최근 실패 이유를 표시합니다. 상태는 `healthy` / `degraded` / `blocked` 세 단계이며 현지화된 다음 단계 안내를 제공합니다. 상태 새로고침은 실시간 상태 확인과 로컬 Gateway 재확인을 강제합니다. 상태와 진단은 기본적으로 외부 네트워크를 탐색하지 않으며, 전체 확인은 사용자가 진단 실행을 클릭할 때만 수행합니다.
 
 ## 원격 호출(동일 계정)
 
@@ -59,7 +65,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 
 ## Cindy 공급자 동기화
 
-플러그인이 상주하는 동안 Cindy 로컬 `custom_providers` 테이블(읽기 전용)에서 선택한 공급자를 읽습니다. 설정 페이지 공급자 목록은 `listCindyProviders`에서 제공하며, 기본 자동 일치 옵션은 Hermes 프로필의 `model.provider`(ID 또는 표시 이름 일치), 다음 설정된 공급자, 마지막으로 `newapi` 또는 첫 번째 유효 공급자 순으로 대체합니다. `baseUrl`을 기준으로 Hermes 프로필 `config.yaml`의 `model.base_url`(프로필이 해당 공급자를 사용하는 경우)과 `providers.<id>.base_url`을 업데이트합니다. 동기화는 플러그인 시작, 모델 선택기 새로고침, 설정 저장, 활성 기간 60초마다 실행됩니다. URL만 동기화하며 API 키는 Hermes 프로필 자체 `.env`에 남습니다.
+플러그인이 상주하는 동안 Cindy 로컬 `custom_providers` 테이블(읽기 전용)에서 선택한 공급자를 읽습니다. 설정 페이지 공급자 목록은 `listCindyProviders`에서 제공하며, 기본 자동 일치 옵션은 Hermes 프로필의 `model.provider`(ID 또는 표시 이름 일치), 다음 설정된 공급자, 마지막으로 첫 번째 유효 공급자 순으로 대체합니다. Cindy에 설정된 공급자가 없으면 오류 대신 `skipped`(`no-provider-configured`)를 반환합니다. 해당 공급자 행만 읽기 전용으로 읽고 `baseUrl`을 기준으로 Hermes 프로필 `config.yaml`의 `model.base_url`(프로필이 해당 공급자를 사용하는 경우)과 `providers.<id>.base_url`을 업데이트합니다. 동기화는 플러그인 시작, 모델 선택기 새로고침, 설정 저장, 활성 기간 60초마다 실행됩니다. URL만 동기화하며 API 키는 Hermes 프로필 자체 `.env`에 남습니다.
 
 동기화 강화: worker는 읽기 전에 `custom_providers` 테이블과 `runtimes` 컬럼을 확인하고 `cindy-db-not-found`, `cindy-schema-unsupported`, `provider-base-url-invalid` 등의 오류를 구분합니다. SQLite는 읽기 전용으로 열고 `busy_timeout`을 설정합니다. YAML 쓰기는 따옴표 스칼라, 인라인 주석, CRLF를 지원하며 줄바꿈 스타일, 파일 권한, 동시 수정 재시도를 유지합니다. 실패 시 `config-busy` / `config-write-failed`를 반환하고 원본 파일을 손상시키지 않습니다.
 
@@ -94,6 +100,7 @@ Hermes Agent를 Cindy의 실행 엔진(ACP)으로 실행합니다. 이 플러그
 - 결과는 `[OK]` / `[FAIL]`로 표시되며 “진단 보고서 복사”와 “진단 보고서 저장” 버튼이 있습니다. 저장하면 마스킹된 보고서를 `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt` 파일로 다운로드합니다.
 - 실패한 각 검사 항목에는 실행 가능한 현지화된 수정 제안이 생성됩니다(HTTPS 사용 또는 평문 HTTP 위험 확인, Token 다시 저장, 기존 profile 선택, SSH 원격 hermes 경로 입력, Cindy 모델 공급자 설정 열기 등). 결과 패널과 보고서 모두에 표시됩니다.
 - 최근 10회 진단은 마스킹된 요약으로 플러그인 데이터 디렉터리의 `diagnostics-history.json`(권한 0600)에 저장되며, 설정 페이지의 “진단 기록” 패널과 기록 지우기 버튼에서 확인·삭제할 수 있습니다. 각 기록의 마스킹된 보고서를 펼쳐 볼 수 있으며 “진단 보고서 복사/저장” 버튼을 그대로 사용할 수 있습니다.
+- 보고서에는 단계별 소요 시간 `timings`, 업데이트 잠금 상태 `updateLock`, 모델 캐시 상태 `modelCache`도 포함되며, 제안은 느린 시작, 네트워크/TLS/프록시, 업데이트 잠금, Cindy 공급자 미설정, 모델 캐시 만료를 다루고 4개 언어의 실행 가능한 안내를 제공합니다.
 - 보고서는 플러그인 버전, 생성 시간, 모드, 대상, 검사 항목, 오류 코드를 포함한 일반 텍스트입니다. 출력 전 Bearer Token, `sk-*` 형식 비밀, `api_key` / `token` / `secret` / `password` 할당, URL 내장 자격 증명을 마스킹하며 설정 Token이나 개인 키 내용은 포함하지 않습니다.
 
 ## 프로필 자동 검색 및 환경 확인

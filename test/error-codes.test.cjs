@@ -52,4 +52,9 @@ test('createOperationId and toStructuredError map ACP, HTTP and worker errors sa
   assert.equal(authErr.code, 'missing-token');
   assert.equal(authErr.retryable, false);
   assert.equal(authErr.suggestion, 'http-token');
+
+  const lockErr = codes.toStructuredError('hermes-update-in-progress', 'Hermes update is in progress');
+  assert.equal(lockErr.code, 'hermes-update-in-progress');
+  assert.equal(lockErr.retryable, true);
+  assert.equal(lockErr.suggestion, 'hermes-update');
 });

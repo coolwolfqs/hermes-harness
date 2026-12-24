@@ -291,6 +291,12 @@ function resolveTargetLabel(cfg, hostLabel) {
 
 const LOCAL_VERSION_TIMEOUT_MS = 8000;
 const LOCAL_ACP_CHECK_TIMEOUT_MS = 10000;
+
+function cliTimeoutMs(envName, fallback) {
+  const raw = parseInt(process.env[envName] || '', 10);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(100, Math.min(raw, 120000));
+}
 const UPDATE_MARKER_NAME = '.hermes-update-in-progress';
 const UPDATE_MARKER_MAX_AGE_MS = 4 * 60 * 60 * 1000;
 const UPDATE_LOCK_RE = /another hermes update is already running|hermes update is already running|another update is already running|hermes-update-in-progress|update is already in progress/i;
@@ -353,10 +359,12 @@ async function runLocalHermesChecks(binPath, cfg) {
       timings: { versionMs: 0, acpCheckMs: 0, totalMs: Date.now() - started },
     };
   }
+  const versionTimeout = cliTimeoutMs('HERMES_HARNESS_CLI_TIMEOUT_MS', LOCAL_VERSION_TIMEOUT_MS);
+  const acpTimeout = cliTimeoutMs('HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS', LOCAL_ACP_CHECK_TIMEOUT_MS);
   const versionStarted = Date.now();
-  const versionTask = run(binPath, ['--version'], LOCAL_VERSION_TIMEOUT_MS).then((r) => ({ r, ms: Date.now() - versionStarted }));
+  const versionTask = run(binPath, ['--version'], versionTimeout).then((r) => ({ r, ms: Date.now() - versionStarted }));
   const checkStarted = Date.now();
-  const checkTask = run(binPath, localProfileArgs(cfg.profile).concat(['acp', '--check']), LOCAL_ACP_CHECK_TIMEOUT_MS)
+  const checkTask = run(binPath, localProfileArgs(cfg.profile).concat(['acp', '--check']), acpTimeout)
     .then((r) => ({ r, ms: Date.now() - checkStarted }));
   const [verWrap, checkWrap] = await Promise.all([versionTask, checkTask]);
   const ver = verWrap.r;
