@@ -316,6 +316,20 @@ if (channel) {
           : { type: 'env-probe-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'discover-setup') {
+        const r = await cindy.node.request({ method: 'discoverSetup', params: { config: msg.config || {} }, timeoutMs: 8000 });
+        channel.postMessage(r.ok
+          ? { type: 'discover-setup-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'discover-setup-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'test-config') {
+        const r = await cindy.node.request({ method: 'testConfig', params: { config: msg.config || {} }, timeoutMs: 45000 });
+        channel.postMessage(r.ok
+          ? { type: 'test-config-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'test-config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'sync-preview') {
         const params = {};
         if (typeof msg.providerId === 'string') params.providerId = msg.providerId.trim();
@@ -398,11 +412,13 @@ if (channel) {
         return;
       }
       if (msg.type === 'status-refresh') {
+        let status = null;
         try {
-          await cindy.node.request({ method: 'status', params: { refresh: true }, timeoutMs: 25000 });
+          const st = await cindy.node.request({ method: 'status', params: { refresh: true }, timeoutMs: 25000 });
+          if (st && st.ok && st.result) status = st.result;
         } catch { /* publish still reports the current cached state */ }
         const publish = await publishHarness(true);
-        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish });
+        channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish, status });
       }
     } catch (e) {
       if (msg.type === 'config-get' || msg.type === 'config-save') {
@@ -417,6 +433,10 @@ if (channel) {
         channel.postMessage({ type: 'provider-list-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'env-probe') {
         channel.postMessage({ type: 'env-probe-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'discover-setup') {
+        channel.postMessage({ type: 'discover-setup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'test-config') {
+        channel.postMessage({ type: 'test-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'run-diagnostics') {
         channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'model-cache-status') {

@@ -196,7 +196,32 @@ function buildSettingsHarness(options) {
           ok: true, restored: msg.name, profile: msg.profile, safetyBackup: '20261217-150001-000-abcdef.yaml',
         } };
       case 'status-refresh':
-        return { type: 'status-result', reqId: msg.reqId, ok: true, publish };
+        return { type: 'status-result', reqId: msg.reqId, ok: true, publish, status: {
+          ok: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
+        } };
+      case 'discover-setup':
+        return { type: 'discover-setup-result', reqId: msg.reqId, ok: true, result: {
+          ok: true, ready: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
+          configPath: '/tmp/.hermes/profiles/cindy/config.yaml',
+          profiles: [{ id: 'default', exists: true }, { id: 'cindy', exists: true }],
+          hermes: { path: '/opt/hermes/bin/hermes', source: 'auto', found: true },
+          hermesProvider: 'newapi',
+          recommended: {
+            mode: 'local', profile: 'cindy', hermesPath: '/opt/hermes/bin/hermes',
+            cindyProviderId: 'newapi', syncScope: 'url',
+          },
+          checks: [{ id: 'hermes', ok: true, value: '/opt/hermes/bin/hermes' }, { id: 'profiles', ok: true, value: ['default', 'cindy'], selected: 'cindy' }],
+        } };
+      case 'test-config':
+        return { type: 'test-config-result', reqId: msg.reqId, ok: true, result: (options && options.testResult) || {
+          ok: true, mode: (msg.config && msg.config.mode) || 'local',
+          checks: [
+            { id: 'hermes', ok: true, value: 'v1.2.3' },
+            { id: 'profiles', ok: true, value: ['default', 'cindy'], selected: (msg.config && msg.config.profile) || 'cindy' },
+            { id: 'acp', ok: true, value: 'Hermes ACP check OK' },
+            { id: 'modelDiscovery', ok: true, value: '3 models' },
+          ],
+        } };
       case 'sync-preview':
         return { type: 'sync-preview-result', reqId: msg.reqId, ok: true, preview: {
           ok: true, changed: true, providerId: msg.providerId || 'newapi', auto: !msg.providerId,
@@ -470,6 +495,78 @@ test('settings page initializes and performs provider, preview, probe and diagno
   await h.elements['refresh'].click();
   assert.ok(requests.filter((r) => r.type === 'status-refresh').length > beforeRefresh);
   assert.match(h.elements['message'].textContent, /已重新检测/);
+});
+
+test('settings page quick setup detects local Hermes, applies recommendations, saves and tests', async () => {
+  const h = buildSettingsHarness();
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'status-refresh'), 'initial status refresh');
+  await waitFor(() => elements['identity-summary'].hidden === false, 'identity summary');
+  assert.match(elements['identity-summary'].textContent, /TestBook · cindy/);
+  assert.match(elements['identity-summary'].textContent, /newapi/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'settings.html'), 'utf8'), /<details class="advanced" id="local-advanced">/);
+
+  await elements['detect-setup-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'discover-setup'), 'discover setup');
+  assert.equal(elements['setup-summary'].hidden, false);
+  assert.match(elements['setup-summary'].textContent, /\/opt\/hermes\/bin\/hermes/);
+  assert.match(elements['setup-summary'].textContent, /cindy/);
+  assert.equal(elements['setup-status'].hidden, false);
+  assert.equal(elements['setup-status'].getAttribute('data-tone'), 'success');
+  assert.equal(elements['use-recommended-btn'].disabled, false);
+
+  elements['hermes-path'].value = '/wrong/path';
+  await elements['use-recommended-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'test-config'), 'test config before save');
+  await waitFor(() => requests.some((r) => r.type === 'config-save'), 'save after successful test');
+  const testReq = requests.find((r) => r.type === 'test-config');
+  assert.equal(testReq.config.mode, 'local');
+  assert.equal(testReq.config.profile, 'cindy');
+  assert.equal(testReq.config.hermesPath, '/opt/hermes/bin/hermes');
+  assert.equal(testReq.config.syncScope, 'url');
+  const saveReq = requests.find((r) => r.type === 'config-save');
+  assert.equal(saveReq.config.hermesPath, '/opt/hermes/bin/hermes');
+  assert.equal(elements['test-result'].hidden, false);
+  assert.equal(elements['test-result'].getAttribute('data-tone'), 'success');
+  assert.match(elements['test-result'].textContent, /连接测试通过/);
+  assert.match(elements['message'].textContent, /连接测试通过并已保存/);
+});
+
+test('settings page save-and-test preserves inputs and skips saving on failure', async () => {
+  const h = buildSettingsHarness({
+    config: { mode: 'local', profile: 'cindy', hermesPath: 'C:/custom/hermes' },
+    testResult: {
+      ok: false, mode: 'local', error: 'no-models-discovered',
+      checks: [{ id: 'modelDiscovery', ok: false, error: 'no-models-discovered' }],
+      suggestions: [{ code: 'model-discovery', message: 'Check Hermes models' }],
+    },
+  });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'provider-list'), 'init');
+  const beforeSaves = requests.filter((r) => r.type === 'config-save').length;
+  await elements['save-test-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'test-config'), 'test config');
+  assert.equal(requests.filter((r) => r.type === 'config-save').length, beforeSaves);
+  assert.equal(elements['hermes-path'].value, 'C:/custom/hermes');
+  assert.equal(elements['test-result'].hidden, false);
+  assert.equal(elements['test-result'].getAttribute('data-tone'), 'error');
+  assert.match(elements['test-result'].textContent, /模型发现|modelDiscovery/);
+  assert.match(elements['test-result'].textContent, /确认 Hermes 供应商/);
+  assert.match(elements['message'].textContent, /尚未保存/);
+
+  // Maintenance shortcuts invoke the existing connection actions.
+  const beforeProbe = requests.filter((r) => r.type === 'env-probe').length;
+  await elements['maint-probe-btn'].click();
+  await waitFor(() => requests.filter((r) => r.type === 'env-probe').length > beforeProbe, 'maintenance probe');
+  const beforePreview = requests.filter((r) => r.type === 'sync-preview').length;
+  await elements['maint-preview-sync-btn'].click();
+  await waitFor(() => requests.filter((r) => r.type === 'sync-preview').length > beforePreview, 'maintenance preview');
+  const beforeModels = requests.filter((r) => r.type === 'refresh-model-catalog').length;
+  await elements['maint-refresh-models-btn'].click();
+  await waitFor(() => requests.filter((r) => r.type === 'refresh-model-catalog').length > beforeModels, 'maintenance models');
+  const beforeBackups = requests.filter((r) => r.type === 'list-backups').length;
+  await elements['maint-backups-btn'].click();
+  await waitFor(() => requests.filter((r) => r.type === 'list-backups').length > beforeBackups, 'maintenance backups');
 });
 
 test('settings page HTTP mode validates plaintext confirmation and saves vault token without leaking it', async () => {

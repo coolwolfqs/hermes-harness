@@ -53,6 +53,7 @@ fs.appendFileSync(${JSON.stringify(logFile)}, 'ARGV ' + JSON.stringify(args) + '
 fs.appendFileSync(${JSON.stringify(logFile)}, 'ENV ' + JSON.stringify({ home: process.env.HERMES_HOME || '', cwd: process.cwd() }) + '\\n');
 if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
 if (args.includes('--check')) { console.log('acp dependencies ok'); process.exit(0); }
+if (args.includes('status')) { console.log('Gateway: ✓ running'); process.exit(0); }
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   fs.appendFileSync(${JSON.stringify(logFile)}, 'IN ' + line + '\\n');
   let msg;
@@ -302,6 +303,71 @@ test('worker status detects a live Hermes update marker immediately and reports 
     assert.equal(diag.result.suggestions.some((s) => s.code === 'hermes-update'), true);
     assert.match(diag.result.report, /updateLock: active/);
     assert.match(diag.result.report, /timings: version=0ms acpCheck=0ms total=\d+ms/);
+
+    const test = await worker.call('testConfig', { config: cfg });
+    assert.equal(test.result.ok, false);
+    assert.equal(test.result.error, 'hermes-update-in-progress');
+    assert.equal(test.result.structuredError.code, 'hermes-update-in-progress');
+    assert.equal(test.result.structuredError.suggestion, 'hermes-update');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker discovers local setup and recommends an existing profile without running Hermes', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const hermesHome = path.join(dir, 'hermes-home');
+  const profileDir = path.join(hermesHome, 'profiles', 'cindy');
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  provider: newapi\n');
+  const log = path.join(dir, 'discover.log');
+  const bin = fakeHermes(path.join(dir, 'hermes-discover'), log);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: bin, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HOME: hermesHome, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const discovered = await worker.call('discoverSetup', { config: { mode: 'local', profile: 'cindy', hermesPath: bin } });
+    assert.equal(discovered.result.ok, true);
+    assert.equal(discovered.result.ready, true);
+    assert.equal(discovered.result.recommended.mode, 'local');
+    assert.equal(discovered.result.recommended.profile, 'cindy');
+    assert.equal(discovered.result.recommended.hermesPath, bin);
+    assert.equal(discovered.result.hermes.found, true);
+    assert.equal(discovered.result.hermesProvider, 'newapi');
+    assert.match(discovered.result.configPath.replace(/\\/g, '/'), /profiles\/cindy\/config\.yaml$/);
+    assert.equal(discovered.result.profiles.some((p) => p.id === 'cindy' && p.exists), true);
+    assert.equal(fs.existsSync(log), false, 'discovery should not spawn Hermes');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker testConfig validates the connection and model discoverability before saving', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const hermesHome = path.join(dir, 'hermes-home');
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.writeFileSync(path.join(hermesHome, 'config.yaml'), 'model: {}\n');
+  const log = path.join(dir, 'test-config.log');
+  const bin = fakeHermes(path.join(dir, 'hermes-testcfg'), log);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = { mode: 'local', profile: 'default', hermesPath: bin, sshHost: '', sshCwd: '' };
+  config.writeConfig(cfg, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg, [{ id: 'custom:demo:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HOME: hermesHome, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const result = await worker.call('testConfig', { config: cfg });
+    assert.equal(result.result.ok, true);
+    assert.equal(result.result.checks.some((c) => c.id === 'acp' && c.ok), true);
+    assert.equal(result.result.checks.some((c) => c.id === 'modelDiscovery' && c.ok && /1 models/.test(c.value)), true);
+    assert.ok(result.result.timings && result.result.timings.totalMs >= 0);
+
+    const invalid = await worker.call('testConfig', { config: { mode: 'local', profile: 'bad name' } });
+    assert.equal(invalid.result.ok, false);
+    assert.equal(invalid.result.structuredError.code, 'invalid-profile');
+    assert.equal(invalid.result.suggestions.some((s) => s.code === 'fix-config'), true);
   } finally {
     worker.stop();
   }

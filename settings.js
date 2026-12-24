@@ -17,10 +17,36 @@
   var localProviderLoaded = false;
   var localProviderLoadError = '';
   var lastDiagnosticReport = '';
+  var lastDiscovery = null;
+  var lastStatus = null;
 
   var STR = {
     'zh-CN': {
       intro: '配置 Hermes 执行引擎的运行方式和位置。保存后，新任务和下一次引擎检测立即生效。',
+      identityPrefix: '当前连接',
+      setupTitle: '快速连接',
+      setupHelp: '自动探测本机 Hermes，填入推荐配置并测试连接；不会修改 Hermes 源码或系统网络设置。',
+      detectSetup: '自动探测本机 Hermes',
+      detectingSetup: '探测中…',
+      useRecommended: '使用推荐配置并测试',
+      usingRecommended: '配置并测试中…',
+      setupSummaryTitle: '推荐配置',
+      setupReady: '已找到 Hermes，可以使用推荐配置。',
+      setupMissing: '未找到可用的 Hermes 或 profile，请手动选择路径或切换 SSH/HTTP。',
+      setupFailed: '自动探测失败',
+      localAdvanced: '高级选项（Hermes 路径、同步范围与预览）',
+      saveAndTest: '保存并测试',
+      testingConfig: '连接测试中…',
+      testResultTitle: '连接测试',
+      testPassed: '连接测试通过并已保存。',
+      testFailed: '连接测试失败，尚未保存，请检查以下项目：',
+      testRunFailed: '连接测试请求失败',
+      maintenanceTitle: '一键维护',
+      maintenanceHelp: '常用连接维护操作；只刷新插件状态与配置，不会结束 Hermes 进程或修改系统代理。',
+      maintProbe: '重新探测环境',
+      maintRefreshModels: '刷新模型目录',
+      maintPreviewSync: '预览同步',
+      maintBackups: '查看/恢复备份',
       modeLabel: '运行模式',
       modeLocal: '本机（运行这台电脑上的 Hermes）',
       modeSsh: 'SSH（在另一台节点上运行 Hermes）',
@@ -230,6 +256,30 @@
     },
     en: {
       intro: 'Configure how and where the Hermes engine runs. Saved settings apply to new tasks and the next engine check.',
+      identityPrefix: 'Current connection',
+      setupTitle: 'Quick connect',
+      setupHelp: 'Detect local Hermes, fill the recommended configuration and test the connection; Hermes source and system network settings are never changed.',
+      detectSetup: 'Detect local Hermes',
+      detectingSetup: 'Detecting…',
+      useRecommended: 'Use recommended and test',
+      usingRecommended: 'Applying and testing…',
+      setupSummaryTitle: 'Recommended configuration',
+      setupReady: 'Hermes was found; the recommended configuration is ready to use.',
+      setupMissing: 'No usable Hermes or profile was found. Choose a path manually or switch to SSH/HTTP.',
+      setupFailed: 'Detection failed',
+      localAdvanced: 'Advanced options (Hermes path, sync scope and preview)',
+      saveAndTest: 'Save and test',
+      testingConfig: 'Testing connection…',
+      testResultTitle: 'Connection test',
+      testPassed: 'Connection test passed and settings were saved.',
+      testFailed: 'Connection test failed; settings were not saved. Check these items:',
+      testRunFailed: 'Connection test request failed',
+      maintenanceTitle: 'Quick maintenance',
+      maintenanceHelp: 'Common connection maintenance actions; only plugin state and configuration are refreshed. Hermes processes and system proxy settings are never touched.',
+      maintProbe: 'Probe environment',
+      maintRefreshModels: 'Refresh model catalog',
+      maintPreviewSync: 'Preview sync',
+      maintBackups: 'View / restore backups',
       modeLabel: 'Run mode',
       modeLocal: 'Local (Hermes on this computer)',
       modeSsh: 'SSH (Hermes on another node)',
@@ -439,6 +489,30 @@
     },
     ja: {
       intro: 'Hermes 実行エンジンの実行方法と場所を設定します。保存した設定は新しいタスクと次回のエンジン確認から反映されます。',
+      identityPrefix: '現在の接続',
+      setupTitle: 'クイック接続',
+      setupHelp: 'ローカルの Hermes を自動検出し、推奨設定を入力して接続をテストします。Hermes のソースやシステムのネットワーク設定は変更しません。',
+      detectSetup: 'ローカル Hermes を自動検出',
+      detectingSetup: '検出中…',
+      useRecommended: '推奨設定を使用してテスト',
+      usingRecommended: '設定してテスト中…',
+      setupSummaryTitle: '推奨設定',
+      setupReady: 'Hermes が見つかりました。推奨設定を使用できます。',
+      setupMissing: '利用可能な Hermes または profile が見つかりません。パスを選択するか SSH/HTTP に切り替えてください。',
+      setupFailed: '自動検出に失敗しました',
+      localAdvanced: '詳細オプション（Hermes パス、同期範囲、プレビュー）',
+      saveAndTest: '保存してテスト',
+      testingConfig: '接続をテスト中…',
+      testResultTitle: '接続テスト',
+      testPassed: '接続テストに成功し、保存しました。',
+      testFailed: '接続テストに失敗したため保存していません。以下を確認してください:',
+      testRunFailed: '接続テストのリクエストに失敗しました',
+      maintenanceTitle: 'ワンクリック保守',
+      maintenanceHelp: 'よく使う接続保守操作です。プラグインの状態と設定のみを更新し、Hermes プロセスやシステムプロキシは変更しません。',
+      maintProbe: '環境を再検出',
+      maintRefreshModels: 'モデル一覧を更新',
+      maintPreviewSync: '同期をプレビュー',
+      maintBackups: 'バックアップ表示 / 復元',
       modeLabel: '実行モード',
       modeLocal: 'ローカル（このコンピューターの Hermes）',
       modeSsh: 'SSH（別のノード上の Hermes）',
@@ -648,6 +722,30 @@
     },
     ko: {
       intro: 'Hermes 실행 엔진이 실행되는 방식과 위치를 설정합니다. 저장된 설정은 새 작업과 다음 엔진 확인부터 적용됩니다.',
+      identityPrefix: '현재 연결',
+      setupTitle: '빠른 연결',
+      setupHelp: '로컬 Hermes를 자동 감지하고 권장 설정을 채운 뒤 연결을 테스트합니다. Hermes 소스나 시스템 네트워크 설정은 변경하지 않습니다.',
+      detectSetup: '로컬 Hermes 자동 감지',
+      detectingSetup: '감지 중…',
+      useRecommended: '권장 설정 사용 및 테스트',
+      usingRecommended: '설정하고 테스트 중…',
+      setupSummaryTitle: '권장 설정',
+      setupReady: 'Hermes를 찾았습니다. 권장 설정을 사용할 수 있습니다.',
+      setupMissing: '사용 가능한 Hermes 또는 profile을 찾지 못했습니다. 경로를 선택하거나 SSH/HTTP로 전환하세요.',
+      setupFailed: '자동 감지 실패',
+      localAdvanced: '고급 옵션(Hermes 경로, 동기화 범위, 미리보기)',
+      saveAndTest: '저장 및 테스트',
+      testingConfig: '연결 테스트 중…',
+      testResultTitle: '연결 테스트',
+      testPassed: '연결 테스트를 통과하고 저장했습니다.',
+      testFailed: '연결 테스트에 실패하여 저장하지 않았습니다. 다음 항목을 확인하세요:',
+      testRunFailed: '연결 테스트 요청 실패',
+      maintenanceTitle: '원클릭 유지관리',
+      maintenanceHelp: '자주 쓰는 연결 유지관리 작업입니다. 플러그인 상태와 설정만 갱신하며 Hermes 프로세스나 시스템 프록시는 변경하지 않습니다.',
+      maintProbe: '환경 다시 감지',
+      maintRefreshModels: '모델 목록 새로고침',
+      maintPreviewSync: '동기화 미리보기',
+      maintBackups: '백업 보기 / 복원',
       modeLabel: '실행 모드',
       modeLocal: '로컬(이 컴퓨터의 Hermes)',
       modeSsh: 'SSH(다른 노드의 Hermes)',
@@ -862,6 +960,18 @@
     document.documentElement.lang = lang;
     $('title').textContent = 'Hermes Harness';
     $('intro').textContent = t.intro;
+    $('setup-title').textContent = t.setupTitle;
+    $('setup-help').textContent = t.setupHelp;
+    $('detect-setup-btn').textContent = t.detectSetup;
+    $('use-recommended-btn').textContent = t.useRecommended;
+    $('local-advanced-summary').textContent = t.localAdvanced;
+    $('save-test-btn').textContent = t.saveAndTest;
+    $('maintenance-title').textContent = t.maintenanceTitle;
+    $('maintenance-help').textContent = t.maintenanceHelp;
+    $('maint-probe-btn').textContent = t.maintProbe;
+    $('maint-refresh-models-btn').textContent = t.maintRefreshModels;
+    $('maint-preview-sync-btn').textContent = t.maintPreviewSync;
+    $('maint-backups-btn').textContent = t.maintBackups;
     $('mode-label').textContent = t.modeLabel;
     $('mode').options[0].textContent = t.modeLocal;
     $('mode').options[1].textContent = t.modeSsh;
@@ -1442,6 +1552,86 @@
     el.textContent = lines.join('\n');
   }
 
+  function checkLabel(id) {
+    var labels = {
+      baseUrl: t.probeCheckBaseUrl, token: t.probeCheckToken, security: t.probeCheckSecurity,
+      home: t.probeCheckHome, hermes: t.probeCheckHermes, profiles: t.probeCheckProfiles,
+      acp: t.probeCheckAcp, health: t.probeCheckHealth, capabilities: t.probeCheckCapabilities,
+      models: t.probeCheckModels, modelDiscovery: t.probeCheckModelDiscovery, mcp: t.probeCheckMcp,
+    };
+    return labels[id] || id || 'check';
+  }
+
+  function showIdentity(status, publish) {
+    var el = $('identity-summary');
+    if (!el) return;
+    if (status) lastStatus = status;
+    var st = lastStatus || {};
+    var parts = [];
+    var label = st.targetLabel || st.hostLabel || '';
+    if (label) parts.push(label);
+    else if ($('profile') && $('profile').value) parts.push($('profile').value.trim());
+    var sync = (publish && publish.sync) || st.sync || {};
+    var channel = sync.hermesProvider || sync.providerId || (lastDiscovery && lastDiscovery.hermesProvider) || '';
+    if (channel) parts.push(channel);
+    if (!parts.length) { el.hidden = true; el.textContent = ''; return; }
+    el.textContent = t.identityPrefix + ': ' + parts.join(' · ');
+    el.hidden = false;
+  }
+
+  function setSetupStatus(text, tone) {
+    var el = $('setup-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+    if (tone) el.setAttribute('data-tone', tone); else el.removeAttribute('data-tone');
+  }
+
+  function renderSetupSummary(d) {
+    var el = $('setup-summary');
+    if (!el) return;
+    var rec = (d && d.recommended) || {};
+    var lines = [t.setupSummaryTitle + (d && d.hostLabel ? ' · ' + d.hostLabel : '')];
+    lines.push(t.probeCheckHermes + ': ' + ((d && d.hermes && d.hermes.path) || '—'));
+    lines.push(t.profileLabel + ': ' + (rec.profile || '—'));
+    lines.push(t.probeCheckProfileConfig + ': ' + ((d && d.configPath) || '—'));
+    lines.push(t.modeLabel + ': ' + t.modeLocal);
+    if (d && d.hermesProvider) lines.push(t.providerLabel + ': ' + d.hermesProvider);
+    el.textContent = lines.join('\n');
+    el.hidden = false;
+  }
+
+  function renderTestResult(test, saved) {
+    var el = $('test-result');
+    if (!el) return;
+    el.hidden = false;
+    var lines = [t.testResultTitle + (test && test.mode ? ' (' + test.mode + ')' : '')];
+    var checks = Array.isArray(test && test.checks) ? test.checks : [];
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i] || {};
+      var detail = '';
+      if (Array.isArray(c.value)) detail = c.value.join(', ');
+      else if (c.value !== undefined && c.value !== null && c.value !== '') detail = String(c.value);
+      if (!detail && c.path) detail = String(c.path);
+      if (c.selected && c.id === 'profiles') detail += (detail ? ' · ' : '') + c.selected;
+      if (!c.ok && c.error) detail += (detail ? ' · ' : '') + errorText(String(c.error));
+      lines.push('[' + (c.ok ? 'OK' : 'FAIL') + '] ' + checkLabel(c.id) + (detail ? ': ' + detail : ''));
+    }
+    var suggestions = Array.isArray(test && test.suggestions) ? test.suggestions : [];
+    for (var s = 0; s < suggestions.length; s++) {
+      var item = suggestions[s] || {};
+      var text = (t.suggestions && t.suggestions[item.code]) || item.message || item.code || '';
+      if (text) lines.push('- ' + text);
+    }
+    if (test && test.ok) {
+      if (saved) lines.push(t.testPassed);
+    } else {
+      lines.push(t.testFailed + (test && test.error ? ' ' + errorText(test.error) : ''));
+    }
+    el.setAttribute('data-tone', test && test.ok ? 'success' : 'error');
+    el.textContent = lines.join('\n');
+  }
+
   function renderDiagnostics(diag) {
     var el = $('diagnostics-result');
     if (!el) return;
@@ -1604,6 +1794,7 @@
       badge.textContent = '—';
       badge.removeAttribute('data-tone');
     }
+    showIdentity(null, publish);
   }
 
   $('sync-now-btn').addEventListener('click', async function () {
@@ -1696,52 +1887,64 @@
     loadProviders($('cindy-provider').value || '', $('profile').value.trim());
   });
 
+  async function persistConfig(cfg, tokenInput, successMessage) {
+    if (tokenInput) {
+      var tokenRes = await fetch('/secrets/hermes_api_token', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ value: tokenInput }),
+      });
+      if (!tokenRes.ok) {
+        var tokenMsg = t.tokenSaveFailed + (tokenRes.status ? ' (HTTP ' + tokenRes.status + ')' : '');
+        setMessage(tokenMsg, 'error');
+        return { ok: false, message: tokenMsg };
+      }
+      $('api-token').value = '';
+      await refreshTokenStatus();
+    }
+    var res = await request('config-save', { config: cfg }, 25000);
+    if (!res.ok) {
+      var errMsg = errorText(res.error);
+      setMessage(errMsg, 'error');
+      return { ok: false, message: errMsg };
+    }
+    fillForm(res.config || cfg);
+    hidePreview();
+    showSync(res.sync || (res.publish && res.publish.sync));
+    showPublish(res.publish);
+    loadModelCacheStatus();
+    loadSyncHistory();
+    loadBackups();
+    if (res.publish && res.publish.available === false) {
+      setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
+    } else {
+      setMessage(successMessage || t.saved, 'success');
+    }
+    return { ok: true, res: res };
+  }
+
+  function validateBeforeSubmit(cfg, tokenInput) {
+    if (cfg.mode === 'http' && /^http:\/\//i.test(cfg.baseUrl) && !cfg.allowInsecureHttp) {
+      setMessage(t.insecureRequired, 'error');
+      return false;
+    }
+    if (cfg.mode === 'http' && !tokenInput && !tokenSaved) {
+      setMessage(t.tokenRequired, 'error');
+      return false;
+    }
+    return true;
+  }
+
   $('save').addEventListener('click', async function () {
     var btn = $('save');
     var cfg = collectForm();
     var tokenInput = $('api-token').value.trim();
-    if (cfg.mode === 'http' && /^http:\/\//i.test(cfg.baseUrl) && !cfg.allowInsecureHttp) {
-      setMessage(t.insecureRequired, 'error');
-      return;
-    }
-    if (cfg.mode === 'http' && !tokenInput && !tokenSaved) {
-      setMessage(t.tokenRequired, 'error');
-      return;
-    }
+    if (!validateBeforeSubmit(cfg, tokenInput)) return;
     btn.disabled = true;
     btn.textContent = t.saving;
     setMessage('');
     try {
-      if (tokenInput) {
-        var tokenRes = await fetch('/secrets/hermes_api_token', {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ value: tokenInput }),
-        });
-        if (!tokenRes.ok) {
-          setMessage(t.tokenSaveFailed + (tokenRes.status ? ' (HTTP ' + tokenRes.status + ')' : ''), 'error');
-          return;
-        }
-        $('api-token').value = '';
-        await refreshTokenStatus();
-      }
-      var res = await request('config-save', { config: cfg }, 25000);
-      if (!res.ok) {
-        setMessage(errorText(res.error), 'error');
-      } else {
-        fillForm(res.config || collectForm());
-        hidePreview();
-        showSync(res.sync || (res.publish && res.publish.sync));
-        showPublish(res.publish);
-        loadModelCacheStatus();
-        loadSyncHistory();
-        loadBackups();
-        if (res.publish && res.publish.available === false) {
-          setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
-        } else {
-          setMessage(t.saved, 'success');
-        }
-      }
+      await persistConfig(cfg, tokenInput, t.saved);
     } catch (e) {
       setMessage(e && e.message === 'timeout' ? t.timeout : t.unavailable, 'error');
     } finally {
@@ -1749,6 +1952,94 @@
       btn.textContent = t.save;
     }
   });
+
+  async function runSaveAndTest(btn) {
+    var cfg = collectForm();
+    var tokenInput = $('api-token').value.trim();
+    if (!validateBeforeSubmit(cfg, tokenInput)) return;
+    var originalText = btn === $('use-recommended-btn') ? t.useRecommended : t.saveAndTest;
+    btn.disabled = true;
+    btn.textContent = btn === $('use-recommended-btn') ? t.usingRecommended : t.testingConfig;
+    setMessage('');
+    try {
+      var testRes = await request('test-config', { config: cfg }, 50000);
+      if (!testRes.ok) {
+        setMessage(t.testRunFailed + (testRes.error ? ': ' + errorText(testRes.error) : ''), 'error');
+        return;
+      }
+      var test = testRes.result || { ok: false, error: testRes.error || 'probe-failed', checks: [] };
+      if (!test.ok) {
+        renderTestResult(test, false);
+        setMessage(t.testFailed, 'error');
+        return;
+      }
+      var saved = await persistConfig(cfg, tokenInput, t.testPassed);
+      if (saved && saved.ok) renderTestResult(test, true);
+    } catch (e) {
+      setMessage(e && e.message === 'timeout' ? t.timeout : t.unavailable, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+
+  $('save-test-btn').addEventListener('click', async function () {
+    await runSaveAndTest($('save-test-btn'));
+  });
+
+  $('detect-setup-btn').addEventListener('click', async function () {
+    var btn = $('detect-setup-btn');
+    btn.disabled = true;
+    btn.textContent = t.detectingSetup;
+    setSetupStatus('', '');
+    try {
+      var res = await request('discover-setup', { config: collectForm() }, 8000);
+      if (res.ok && res.result) {
+        lastDiscovery = res.result;
+        renderSetupSummary(lastDiscovery);
+        if (Array.isArray(lastDiscovery.profiles)) localProfileCache = lastDiscovery.profiles;
+        if (lastDiscovery.hostLabel || lastDiscovery.targetLabel) {
+          showIdentity({ hostLabel: lastDiscovery.hostLabel, targetLabel: lastDiscovery.targetLabel }, null);
+        }
+        var ready = lastDiscovery.ready !== false;
+        $('use-recommended-btn').disabled = !ready;
+        setSetupStatus(ready ? t.setupReady : t.setupMissing, ready ? 'success' : 'warning');
+      } else {
+        lastDiscovery = null;
+        $('use-recommended-btn').disabled = true;
+        setSetupStatus(t.setupFailed + (res.error ? ': ' + errorText(res.error) : ''), 'error');
+      }
+    } catch (e) {
+      lastDiscovery = null;
+      $('use-recommended-btn').disabled = true;
+      setSetupStatus(t.setupFailed + (e && e.message === 'timeout' ? ': ' + t.timeout : ''), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.detectSetup;
+    }
+  });
+
+  $('use-recommended-btn').addEventListener('click', async function () {
+    if (!lastDiscovery || !lastDiscovery.recommended) return;
+    var rec = lastDiscovery.recommended;
+    $('mode').value = 'local';
+    if (Array.isArray(lastDiscovery.profiles)) localProfileCache = lastDiscovery.profiles;
+    fillProfileSelect(rec.profile || 'default');
+    $('profile').value = rec.profile || 'default';
+    $('hermes-path').value = rec.hermesPath || '';
+    if (rec.cindyProviderId !== undefined && rec.cindyProviderId !== null && String(rec.cindyProviderId) !== '') {
+      $('cindy-provider').value = String(rec.cindyProviderId);
+    }
+    $('sync-scope').value = rec.syncScope || 'url';
+    updateModeFields();
+    try { await loadProviders($('cindy-provider').value || '', rec.profile || 'default'); } catch (e) { /* keep selection */ }
+    await runSaveAndTest($('use-recommended-btn'));
+  });
+
+  $('maint-probe-btn').addEventListener('click', function () { $('probe-btn').click(); });
+  $('maint-refresh-models-btn').addEventListener('click', function () { $('refresh-models-btn').click(); });
+  $('maint-preview-sync-btn').addEventListener('click', function () { $('sync-preview-btn').click(); });
+  $('maint-backups-btn').addEventListener('click', function () { $('load-backups-btn').click(); });
 
   $('refresh').addEventListener('click', async function () {
     var btn = $('refresh');
@@ -1759,6 +2050,7 @@
     try {
       var res = await request('status-refresh', {}, 20000);
       if (res.ok) {
+        if (res.status) lastStatus = res.status;
         showPublish(res.publish);
         loadProfiles($('profile').value || 'cindy');
         loadProviders($('cindy-provider').value || '', $('profile').value.trim());
@@ -1944,7 +2236,10 @@
         loadProviders(res.config && typeof res.config.cindyProviderId === 'string' ? res.config.cindyProviderId : '', (res.config && res.config.profile) || 'cindy');
         setMessage('');
         request('status-refresh', {}, 15000).then(function (r) {
-          if (r.ok) showPublish(r.publish);
+          if (r.ok) {
+            if (r.status) lastStatus = r.status;
+            showPublish(r.publish);
+          }
         }).catch(function () {});
       } else {
         setMessage(errorText(res.error || t.loadFailed), 'error');

@@ -60,6 +60,9 @@
   button:focus-visible { outline: 2px solid var(--focus-ring, #4c8bf5); outline-offset: 2px; }
   .foot { margin: 16px 0 0; color: var(--text-tertiary, #8a8a86); font-size: 12px; }
   .backup-list { margin: 8px 0 0; white-space: pre-wrap; }
+  details.advanced { margin: 14px 0 0; }
+  details.advanced summary { cursor: pointer; font-weight: 600; }
+  details.advanced > .field:first-of-type { margin-top: 12px; }
   .backup-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
   .backup-row button { height: 26px; padding: 0 12px; font-size: 12px; }
   .backup-row span { overflow-wrap: anywhere; }
@@ -88,9 +91,22 @@
     <span class="badge" id="status-badge" data-tone="neutral">—</span>
   </div>
   <p class="note" id="intro"></p>
+  <p class="help" id="identity-summary" hidden></p>
   <p class="note" id="message" hidden></p>
   <p class="help" id="sync-status"></p>
   <p class="help" id="model-cache-status"></p>
+
+
+  <div class="section" id="setup-section">
+    <div class="section-title" id="setup-title"></div>
+    <p class="help" id="setup-help"></p>
+    <div class="actions">
+      <button id="detect-setup-btn" type="button"></button>
+      <button id="use-recommended-btn" type="button" disabled></button>
+    </div>
+    <p class="help" id="setup-status" hidden></p>
+    <pre class="help mono preview" id="setup-summary" hidden></pre>
+  </div>
 
   <div class="field">
     <label for="mode" id="mode-label"></label>
@@ -108,25 +124,28 @@
       <p class="help" id="profile-help"></p>
     </div>
     <div class="field">
-      <label for="hermes-path" id="path-label"></label>
-      <input id="hermes-path" class="mono" autocomplete="off" spellcheck="false">
-      <p class="help" id="path-help"></p>
-    </div>
-    <div class="field">
       <label for="cindy-provider" id="provider-label"></label>
       <select id="cindy-provider" class="mono"></select>
       <p class="help" id="provider-help"></p>
       <p class="help" id="provider-hint" hidden></p>
     </div>
-    <div class="field">
-      <label for="sync-scope" id="sync-scope-label"></label>
-      <select id="sync-scope">
-        <option value="url"></option>
-        <option value="url+models"></option>
-        <option value="full"></option>
-      </select>
-      <p class="help" id="sync-scope-help"></p>
-    </div>
+    <details class="advanced" id="local-advanced">
+      <summary id="local-advanced-summary"></summary>
+      <div class="field">
+        <label for="hermes-path" id="path-label"></label>
+        <input id="hermes-path" class="mono" autocomplete="off" spellcheck="false">
+        <p class="help" id="path-help"></p>
+      </div>
+      <div class="field">
+        <label for="sync-scope" id="sync-scope-label"></label>
+        <select id="sync-scope">
+          <option value="url"></option>
+          <option value="url+models"></option>
+          <option value="full"></option>
+        </select>
+        <p class="help" id="sync-scope-help"></p>
+      </div>
+    </details>
     <div class="actions">
       <button id="sync-preview-btn" type="button"></button>
     </div>
@@ -199,6 +218,7 @@
 
   <div class="actions">
     <button id="save" type="button"></button>
+    <button id="save-test-btn" type="button"></button>
     <button id="refresh" type="button"></button>
     <button id="sync-now-btn" type="button"></button>
     <button id="probe-btn" type="button"></button>
@@ -206,8 +226,20 @@
     <button id="copy-report-btn" type="button" hidden></button>
     <button id="save-report-btn" type="button" hidden></button>
   </div>
+  <pre class="help mono preview" id="test-result" hidden></pre>
   <pre class="help mono preview" id="probe-result" hidden></pre>
   <pre class="help mono preview" id="diagnostics-result" hidden></pre>
+
+  <div class="section" id="maintenance-section">
+    <div class="section-title" id="maintenance-title"></div>
+    <p class="help" id="maintenance-help"></p>
+    <div class="actions">
+      <button id="maint-probe-btn" type="button"></button>
+      <button id="maint-refresh-models-btn" type="button"></button>
+      <button id="maint-preview-sync-btn" type="button"></button>
+      <button id="maint-backups-btn" type="button"></button>
+    </div>
+  </div>
 
   <div class="section">
     <div class="section-title" id="diagnostics-history-title"></div>

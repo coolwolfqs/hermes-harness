@@ -1675,6 +1675,117 @@ async function probeEnvironment(params, request) {
   return probeLocal(cfg);
 }
 
+async function discoverSetup(params) {
+  const base = readConfig();
+  let cfg = base;
+  if (params && params.config && typeof params.config === 'object') {
+    const checked = validateConfig(Object.assign({}, base, params.config));
+    if (checked.ok) cfg = checked.config;
+  }
+  const localCfg = Object.assign({}, cfg, { mode: 'local' });
+  let found = findHermes(localCfg);
+  let autoFallback = false;
+  if (!found.path && localCfg.hermesPath) {
+    const auto = findHermes(Object.assign({}, localCfg, { hermesPath: '' }));
+    if (auto.path) { found = auto; autoFallback = true; }
+  }
+  const profiles = paths.listHermesProfiles();
+  const existing = profiles.filter((p) => p.exists).map((p) => p.id);
+  let recommendedProfile = 'default';
+  if (existing.includes('cindy')) recommendedProfile = 'cindy';
+  else if (existing.includes('default')) recommendedProfile = 'default';
+  else if (existing.length) recommendedProfile = existing[0];
+  const configPath = profileConfigPath(recommendedProfile);
+  const hostLabel = resolveHostLabel({ mode: 'local' });
+  const targetLabel = resolveTargetLabel({ mode: 'local', profile: recommendedProfile }, hostLabel);
+  const profileProvider = hermesProfileProvider({ profile: recommendedProfile });
+  const localChecks = [
+    {
+      id: 'hermes', ok: !!found.path, value: found.path || '',
+      error: found.path ? undefined : short(found.error || 'hermes-not-found', 200),
+    },
+    {
+      id: 'profiles', ok: existing.length > 0,
+      value: profiles.map((p) => ({ id: p.id, exists: p.exists })),
+      selected: recommendedProfile,
+      error: existing.length ? undefined : 'profile-config-not-found',
+    },
+  ];
+  const ready = !!(found.path && existing.length);
+  return {
+    ok: true,
+    ready,
+    mode: 'local',
+    hostLabel,
+    targetLabel,
+    hermesHome: paths.hermesHome(),
+    configPath,
+    profiles,
+    hermes: {
+      path: found.path || '',
+      source: found.source || '',
+      found: !!found.path,
+      autoFallback,
+      error: found.path ? undefined : short(found.error || 'hermes-not-found', 200),
+    },
+    hermesProvider: profileProvider.provider || '',
+    recommended: {
+      mode: 'local',
+      profile: recommendedProfile,
+      hermesPath: found.path || '',
+      cindyProviderId: cfg.cindyProviderId || '',
+      syncScope: cfg.syncScope || 'url',
+    },
+    checks: localChecks,
+    error: ready ? undefined : ((localChecks.find((c) => !c.ok) || {}).error || 'probe-failed'),
+  };
+}
+
+async function testConfig(params, request) {
+  const operationId = createOperationId('test');
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) {
+    const result = { ok: false, error: resolved.error, checks: [], operationId };
+    result.structuredError = toStructuredError(resolved.error, resolved.error, { operationId });
+    result.suggestions = buildSuggestions(result);
+    return result;
+  }
+  const cfg = resolved.cfg;
+  let probe;
+  try {
+    if (cfg.mode === 'ssh') probe = await probeSsh(cfg);
+    else if (cfg.mode === 'http') probe = await probeHttp(cfg, request);
+    else probe = await probeLocal(cfg);
+  } catch (e) {
+    probe = { ok: false, error: safeErrorMessage(e, 200), checks: [] };
+  }
+  const checks = Array.isArray(probe.checks) ? probe.checks.slice() : [];
+  if (probe.ok) {
+    try {
+      const models = await listModels(cfg, request);
+      const count = Array.isArray(models) ? models.length : 0;
+      checks.push({
+        id: 'modelDiscovery', ok: count > 0, value: count + ' models',
+        error: count > 0 ? undefined : 'no-models-discovered',
+      });
+    } catch (e) {
+      checks.push({ id: 'modelDiscovery', ok: false, error: short((e && e.message) || e, 200) });
+    }
+  }
+  const safeChecks = checks.map(sanitizeCheck);
+  const ok = !!probe.ok && safeChecks.every((c) => c.ok);
+  const firstFail = safeChecks.find((c) => !c.ok) || {};
+  const result = { ok, mode: cfg.mode, target: probe.target || '', checks: safeChecks, operationId };
+  if (probe.timings) result.timings = probe.timings;
+  if (probe.updateLock) result.updateLock = probe.updateLock;
+  if (!ok) {
+    result.error = firstFail.error || probe.error || 'probe-failed';
+    result.structuredError = toStructuredError(result.error, firstFail.message || result.error, { operationId });
+    result.suggestions = buildSuggestions(result);
+  }
+  return result;
+}
+
 function pluginVersion() {
   try {
     const raw = fs.readFileSync(path.join(__dirname, '..', 'ghost.json'), 'utf8');
@@ -1964,6 +2075,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (req.method === 'probeEnvironment') {
     probeEnvironment(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
       (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e, { checks: [] }) }));
+    return;
+  }
+  if (req.method === 'discoverSetup') {
+    discoverSetup(params).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
+    return;
+  }
+  if (req.method === 'testConfig') {
+    testConfig(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
   if (req.method === 'runDiagnostics') {
