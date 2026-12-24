@@ -1,6 +1,17 @@
 # Changelog
 
-本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新预发/发布版本是 **`1.18.4`**（上一稳定版 `1.18.3`）。
+本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.19.0`**（上一稳定版 `1.18.4`）。
+
+## `1.19.0`
+
+- 发布日期：2026-12-24
+- Git 标签：`v1.19.0`
+- 平台验证：macOS（MacBook Pro，113 项全量测试）；Linux `10.1.1.55`（113 项全量测试）；Windows（Dell Pro16，1.19.0 真机安装与 `hermes_status` 冒烟）
+- 主要变更：
+  - **状态检测提速与降级保护（M1）**：新增脱敏状态缓存 `node/status-cache.cjs` 与 `status-cache.json`（按连接配置与 Token 摘要分键；成功 5 分钟、失败 30 秒、更新锁 15 秒）；本地 `--version` 与 `acp --check` 并行执行；同一连接的并发状态检查单飞合并；过期成功缓存先返回旧结果并后台刷新；`status { refresh: true }` / 设置页“重新检测”“刷新健康状态”强制实时检查；检测到 `.hermes-update-in-progress` 标记或 CLI 更新提示时立即返回 `hermes-update-in-progress`（`retryable: true`，建议 `hermes-update`）；`status` / `diagnostics` 返回脱敏分项耗时 `timings`。
+  - **一键连接与傻瓜化配置（M2）**：新增 `discoverSetup`（纯本地路径/profile 探测，不启动 Hermes CLI）与 `testConfig`（保存前验证连接与模型发现）；设置页新增快速连接、使用推荐配置并测试、保存并测试（失败保留输入不保存）、身份摘要、默认折叠的高级选项和一键维护按钮。
+  - **统一连接健康度与故障指引（M3）**：新增 `connectionHealth` RPC 与设置页健康度面板，汇总 Hermes、profile、Gateway、模型缓存、供应商同步与更新锁，输出 `healthy` / `degraded` / `blocked`、上次成功、下次刷新与最近失败原因；诊断新增模型缓存状态行，以及冷启动慢、网络/TLS/代理、更新锁、未配置 Cindy 供应商、模型缓存失效等四语言建议。
+  - **工程收口（M4）**：新增/更新结构化错误码与四语言文案；补充慢 CLI 超时、更新锁、并行/缓存命中、并发单飞、磁盘缓存复用、损坏缓存恢复、设置页引导/健康度/失败态等回归测试；`HERMES_HARNESS_CLI_TIMEOUT_MS` / `HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS` 可按毫秒覆盖状态检测超时；同步更新四份 README、CHANGELOG、发布记录与 1.19.0 规划。
 
 ## `1.18.4`
 
