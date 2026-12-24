@@ -18,6 +18,7 @@ const ssh = require('./ssh.cjs');
 const { redactSensitiveText, sanitizeCheck, buildSuggestions, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
 const diagnosticsHistory = require('./diagnostics-history.cjs');
 const modelCache = require('./model-cache.cjs');
+const statusCache = require('./status-cache.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
 const { errorResult, safeErrorMessage, createOperationId, toStructuredError } = require('./error-codes.cjs');
@@ -288,42 +289,266 @@ function resolveTargetLabel(cfg, hostLabel) {
   return short(host || profile, 120);
 }
 
-async function checkStatus(cfg, request) {
+const LOCAL_VERSION_TIMEOUT_MS = 8000;
+const LOCAL_ACP_CHECK_TIMEOUT_MS = 10000;
+const UPDATE_MARKER_NAME = '.hermes-update-in-progress';
+const UPDATE_MARKER_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+const UPDATE_LOCK_RE = /another hermes update is already running|hermes update is already running|another update is already running|hermes-update-in-progress|update is already in progress/i;
+
+function pidLooksAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return !!(e && e.code === 'EPERM');
+  }
+}
+
+function detectLocalUpdateLock() {
+  let root = paths.hermesHome();
+  const parts = root.split(/[\\/]/);
+  if (parts.length >= 2 && parts[parts.length - 2] === 'profiles') root = path.dirname(path.dirname(root));
+  const marker = path.join(root, UPDATE_MARKER_NAME);
+  let st;
+  try { st = fs.statSync(marker); } catch { return null; }
+  if (!st.isFile()) return null;
+  const now = Date.now();
+  let body = '';
+  try {
+    const fd = fs.openSync(marker, 'r');
+    const buf = Buffer.alloc(512);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    body = buf.slice(0, n).toString('utf8');
+  } catch { /* unreadable marker falls back to mtime */ }
+  const lines = body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const pid = parseInt(lines[0] || '', 10);
+  const startedSec = parseFloat(lines[1] || '');
+  const startedAt = Number.isFinite(startedSec) && startedSec > 1e9 ? startedSec * 1000 : st.mtimeMs;
+  if (now - startedAt > UPDATE_MARKER_MAX_AGE_MS) return null;
+  if (Number.isInteger(pid) && pid > 0) {
+    if (!pidLooksAlive(pid)) return null;
+    return { active: true, pid, source: 'marker' };
+  }
+  if (now - st.mtimeMs < 5000) return { active: true, source: 'marker' };
+  return null;
+}
+
+function textHasUpdateLock(value) {
+  return UPDATE_LOCK_RE.test(String(value || ''));
+}
+
+function isTimedOutResult(result) {
+  return !!(result && result.err && (result.err.killed === true || /timed out/i.test(String(result.err.message || ''))));
+}
+
+async function runLocalHermesChecks(binPath, cfg) {
+  const started = Date.now();
+  const markerLock = detectLocalUpdateLock();
+  if (markerLock) {
+    return {
+      ok: false, updateLock: markerLock, version: '', acp: '',
+      error: 'hermes-update-in-progress',
+      timings: { versionMs: 0, acpCheckMs: 0, totalMs: Date.now() - started },
+    };
+  }
+  const versionStarted = Date.now();
+  const versionTask = run(binPath, ['--version'], LOCAL_VERSION_TIMEOUT_MS).then((r) => ({ r, ms: Date.now() - versionStarted }));
+  const checkStarted = Date.now();
+  const checkTask = run(binPath, localProfileArgs(cfg.profile).concat(['acp', '--check']), LOCAL_ACP_CHECK_TIMEOUT_MS)
+    .then((r) => ({ r, ms: Date.now() - checkStarted }));
+  const [verWrap, checkWrap] = await Promise.all([versionTask, checkTask]);
+  const ver = verWrap.r;
+  const check = checkWrap.r;
+  const version = (ver.stdout || '').trim().split('\n')[0] || '';
+  const checkText = ((check.stdout || '') + '\n' + (check.stderr || '')).trim();
+  const acp = checkText.split('\n').pop() || '';
+  const timings = {
+    versionMs: verWrap.ms,
+    acpCheckMs: checkWrap.ms,
+    totalMs: Date.now() - started,
+  };
+  const combined = [ver.stdout, ver.stderr, check.stdout, check.stderr].join('\n');
+  if (textHasUpdateLock(combined)) {
+    return {
+      ok: false, updateLock: { active: true, source: 'output' }, version, acp, ver, check,
+      error: 'hermes-update-in-progress', timings,
+    };
+  }
+  return {
+    ok: !ver.err && !check.err, version, acp, ver, check,
+    updateLock: null, timings,
+    timedOut: isTimedOutResult(ver) || isTimedOutResult(check),
+  };
+}
+
+function updateLockStatusResult(mode, target, lock, timings) {
+  return {
+    ok: false,
+    mode,
+    target: target || '',
+    output: '',
+    error: 'Hermes update is in progress; wait for it to finish and try again.',
+    errorCode: 'hermes-update-in-progress',
+    retryable: true,
+    updateLock: lock || { active: true },
+    timings,
+  };
+}
+
+async function performStatusCheck(cfg, request) {
   if (cfg.mode === 'http') {
     const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
     const token = injected || bridge.remoteToken || '';
-    return httpStatus(cfg, token);
+    const started = Date.now();
+    const result = await httpStatus(cfg, token);
+    if (!result.timings) result.timings = { httpMs: Date.now() - started, totalMs: Date.now() - started };
+    return result;
   }
   if (cfg.mode === 'ssh') {
     if (!cfg.sshHost) {
       return { ok: false, mode: 'ssh', target: '', output: '', error: 'SSH target is not configured (expected user@host)' };
     }
+    const started = Date.now();
     const sshArgs = ssh.buildSshArgs(cfg, ssh.remoteStatusCommand(cfg), { connectTimeout: 6, alive: true });
     const r = await run('ssh', sshArgs, 20000);
-    return {
+    const ms = Date.now() - started;
+    if (textHasUpdateLock([r.stdout, r.stderr, r.err && r.err.message].join('\n'))) {
+      return updateLockStatusResult('ssh', cfg.sshHost, { active: true, source: 'output' }, { sshMs: ms, totalMs: ms });
+    }
+    const out = {
       ok: !r.err,
       mode: 'ssh',
       target: cfg.sshHost,
       output: short(r.stdout || r.stderr, 500),
       error: r.err ? short(r.stderr || r.err.message, 300) : undefined,
+      timings: { sshMs: ms, totalMs: ms },
     };
+    if (isTimedOutResult(r)) { out.errorCode = 'timeout'; out.retryable = true; }
+    return out;
   }
   const found = findHermes(cfg);
   if (!found.path) {
     return { ok: false, mode: 'local', target: 'profile ' + cfg.profile, output: '', error: short(found.error, 300) };
   }
-  const ver = await run(found.path, ['--version'], 12000);
-  const check = await run(found.path, localProfileArgs(cfg.profile).concat(['acp', '--check']), 15000);
-  const versionLine = ver.stdout.trim().split('\n')[0] || '';
-  const checkText = (check.stdout + '\n' + check.stderr).trim();
-  const checkLine = checkText.split('\n').pop() || '';
-  return {
+  const local = await runLocalHermesChecks(found.path, cfg);
+  if (local.updateLock) {
+    return updateLockStatusResult('local', 'profile ' + cfg.profile, local.updateLock, local.timings);
+  }
+  const ver = local.ver;
+  const check = local.check;
+  const out = {
     ok: !ver.err && !check.err,
     mode: 'local',
     target: 'profile ' + cfg.profile,
-    output: [versionLine, checkLine].filter(Boolean).join('\n'),
+    output: [local.version, local.acp].filter(Boolean).join('\n'),
     error: (!ver.err && !check.err) ? undefined : short((ver.err ? ver.stderr || ver.err.message : check.stderr || check.err.message), 300),
+    timings: local.timings,
   };
+  if (local.version) out.version = local.version;
+  if (local.timedOut) { out.errorCode = 'timeout'; out.retryable = true; }
+  return out;
+}
+
+const statusMemoryCache = new Map();
+const statusInFlight = new Map();
+
+function statusCacheFile() {
+  return paths.statusCacheFilePath();
+}
+
+function statusCacheKey(cfg, request) {
+  let token = '';
+  if (cfg.mode === 'http') {
+    const injected = request && request.cindy && request.cindy.secrets && request.cindy.secrets.hermes_api_token;
+    token = injected || bridge.remoteToken || '';
+  }
+  return statusCache.keyFor(cfg, token ? statusCache.tokenDigest(token) : '');
+}
+
+function statusEnvelope(result, meta) {
+  return Object.assign({}, result, { cache: meta });
+}
+
+async function runLiveStatus(cfg, request, key) {
+  if (statusInFlight.has(key)) return statusInFlight.get(key);
+  const task = (async () => {
+    const started = Date.now();
+    let result;
+    try {
+      result = await performStatusCheck(cfg, request);
+    } catch (e) {
+      result = {
+        ok: false, mode: cfg.mode, target: '', output: '',
+        error: safeErrorMessage(e, 300), errorCode: 'worker-failed',
+      };
+    }
+    if (!result.timings) result.timings = { totalMs: Date.now() - started };
+    const clean = statusCache.sanitizeResult(result);
+    const storedAt = Date.now();
+    statusMemoryCache.set(key, { storedAt, result: clean });
+    if (statusMemoryCache.size > 64) {
+      const oldestKey = statusMemoryCache.keys().next().value;
+      if (oldestKey !== undefined) statusMemoryCache.delete(oldestKey);
+    }
+    statusCache.set(key, clean, { file: statusCacheFile(), now: storedAt });
+    return clean;
+  })().finally(() => { statusInFlight.delete(key); });
+  statusInFlight.set(key, task);
+  return task;
+}
+
+async function getStatusWithCache(cfg, request, params) {
+  const key = statusCacheKey(cfg, request);
+  const force = !!(params && params.refresh === true);
+  const now = Date.now();
+  const fromMemory = statusMemoryCache.has(key);
+  let entry = statusMemoryCache.get(key) || null;
+  if (!entry) {
+    const disk = statusCache.get(key, { file: statusCacheFile(), now });
+    if (disk.record) {
+      entry = disk.record;
+      statusMemoryCache.set(key, entry);
+    }
+  }
+  if (!force && entry) {
+    const ttlMs = statusCache.ttlFor(entry.result);
+    const ageMs = Math.max(0, now - entry.storedAt);
+    const fresh = ageMs < ttlMs;
+    const meta = {
+      hit: true,
+      source: fromMemory ? 'memory' : 'disk',
+      ageMs,
+      ttlMs,
+      stale: !fresh,
+      refreshing: statusInFlight.has(key),
+      storedAt: entry.storedAt,
+      nextRefreshAt: entry.storedAt + ttlMs,
+    };
+    if (fresh) return statusEnvelope(entry.result, meta);
+    if (entry.result && entry.result.ok === true) {
+      if (!statusInFlight.has(key)) {
+        runLiveStatus(cfg, request, key).catch(() => {});
+        meta.refreshing = true;
+      }
+      return statusEnvelope(entry.result, meta);
+    }
+  }
+  const started = Date.now();
+  const live = await runLiveStatus(cfg, request, key);
+  const ttlMs = statusCache.ttlFor(live);
+  return statusEnvelope(live, {
+    hit: false,
+    source: 'live',
+    ageMs: 0,
+    ttlMs,
+    stale: false,
+    refreshing: false,
+    storedAt: Date.now(),
+    nextRefreshAt: Date.now() + ttlMs,
+    totalMs: Date.now() - started,
+  });
 }
 
 function httpModelToken(request) {
@@ -500,8 +725,12 @@ function scheduleModelRefresh(cfg, options) {
   if (!status.hasCache && !status.lastError) return null;
   if (status.source === 'http' && !httpModelToken(null)) return null;
   const due = typeof status.nextRefreshAt === 'number' ? status.nextRefreshAt : Date.now();
-  const delay = Math.max(25, due - Date.now());
+  const now = Date.now();
   const timerKey = modelCache.keyFor(cfg);
+  // Lightweight deterministic jitter for future scheduled refreshes avoids
+  // synchronized bursts across restarted workers without delaying overdue refreshes.
+  const jitter = due > now ? (parseInt(timerKey.slice(0, 4), 16) % 1500) : 0;
+  const delay = Math.max(25, due - now) + jitter;
   modelRefreshTimerKey = timerKey;
   modelRefreshTimer = setTimeout(() => {
     modelRefreshTimer = null;
@@ -1220,30 +1449,45 @@ async function probeLocal(cfg) {
   const found = findHermes(cfg);
   let version = '';
   let acp = '';
+  let timings = null;
+  let updateLock = null;
+  let timedOut = false;
   if (!found.path) {
     checks.push({ id: 'hermes', ok: false, error: short(found.error, 200) });
     checks.push({ id: 'acp', ok: false, error: 'hermes-not-found' });
   } else {
-    const ver = await run(found.path, ['--version'], 12000);
-    version = (ver.stdout || '').trim().split('\n')[0] || '';
-    checks.push({
-      id: 'hermes', ok: !ver.err && !!version, value: version,
-      error: ver.err ? short(ver.stderr || ver.err.message, 200) : undefined,
-    });
-    const check = await run(found.path, localProfileArgs(cfg.profile).concat(['acp', '--check']), 15000);
-    const text = ((check.stdout || '') + '\n' + (check.stderr || '')).trim();
-    acp = text.split('\n').pop() || '';
-    checks.push({
-      id: 'acp', ok: !check.err && /ok/i.test(acp), value: acp,
-      error: check.err || !/ok/i.test(acp) ? short(check.stderr || acp || check.err.message, 200) : undefined,
-    });
+    const local = await runLocalHermesChecks(found.path, cfg);
+    timings = local.timings;
+    updateLock = local.updateLock || null;
+    timedOut = local.timedOut === true;
+    if (updateLock) {
+      checks.push({ id: 'hermes', ok: false, value: '', error: 'hermes-update-in-progress' });
+      checks.push({ id: 'acp', ok: false, value: '', error: 'hermes-update-in-progress' });
+    } else {
+      const ver = local.ver;
+      const check = local.check;
+      version = local.version || '';
+      acp = local.acp || '';
+      checks.push({
+        id: 'hermes', ok: !ver.err && !!version, value: version,
+        error: ver.err ? short(ver.stderr || ver.err.message, 200) : undefined,
+      });
+      checks.push({
+        id: 'acp', ok: !check.err && /ok/i.test(acp), value: acp,
+        error: check.err || !/ok/i.test(acp) ? short(check.stderr || acp || check.err.message, 200) : undefined,
+      });
+    }
   }
   const ok = checks.every((c) => c.ok);
-  return {
+  const out = {
     ok, mode: 'local', target: 'profile ' + (cfg.profile || 'default'), version, profiles,
     remoteWorkspace: { supported: true }, checks,
-    error: ok ? undefined : ((checks.find((c) => !c.ok) || {}).error || 'probe-failed'),
+    error: ok ? undefined : (updateLock ? 'hermes-update-in-progress' : ((checks.find((c) => !c.ok) || {}).error || 'probe-failed')),
   };
+  if (timings) out.timings = timings;
+  if (updateLock) out.updateLock = updateLock;
+  if (timedOut) { out.errorCode = 'timeout'; }
+  return out;
 }
 
 async function probeSsh(cfg) {
@@ -1621,6 +1865,8 @@ async function runDiagnostics(params, request) {
     error: ok ? undefined : redactSensitiveText((safeChecks.find((c) => !c.ok) || {}).error || probe.error || 'diagnostics-failed'),
   };
   if (probe.capabilitiesSummary) result.capabilitiesSummary = probe.capabilitiesSummary;
+  if (probe.timings) result.timings = probe.timings;
+  if (probe.updateLock) result.updateLock = probe.updateLock;
   if (relatedSync) result.relatedSync = relatedSync;
   if (relatedSyncId) result.relatedSyncId = relatedSyncId;
   if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });
@@ -1660,7 +1906,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (req.method === 'status') {
     const cfg = readConfig();
     scheduleModelRefresh(cfg);
-    checkStatus(cfg, req).then((result) => {
+    getStatusWithCache(cfg, req, params).then((result) => {
       const hostLabel = resolveHostLabel(cfg);
       const targetLabel = resolveTargetLabel(cfg, hostLabel);
       reply({

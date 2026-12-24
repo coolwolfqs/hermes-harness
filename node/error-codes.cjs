@@ -16,6 +16,7 @@ const CODES = Object.freeze([
   'invalid-baseUrl', 'insecure-http-unconfirmed', 'missing-base-url', 'missing-token',
   'hermes-path-not-executable', 'hermes-path-not-runnable', 'hermes-not-found',
   'profile-config-not-found', 'ssh-profile-not-found', 'remote-home-unavailable',
+  'hermes-update-in-progress',
   'health-check-failed', 'capabilities-check-failed', 'models-check-failed', 'acp-check-failed',
   'worker-failed', 'sync-failed', 'sync-preview-failed', 'config-not-found',
   'config-too-large', 'config-busy', 'config-write-failed', 'backup-failed',
@@ -62,6 +63,7 @@ const ACP_RPC_MAP = Object.freeze({
 
 const RETRYABLE_CODES = new Set([
   'timeout',
+  'hermes-update-in-progress',
   'unavailable',
   'config-busy',
   'health-check-failed',
@@ -105,6 +107,7 @@ const SUGGESTION_MAP = Object.freeze({
   'no-models-discovered': 'model-discovery',
   'model-discovery-failed': 'model-discovery',
   'timeout': 'http-reachability',
+  'hermes-update-in-progress': 'hermes-update',
   'unavailable': 'http-reachability',
 });
 

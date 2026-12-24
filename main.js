@@ -398,6 +398,9 @@ if (channel) {
         return;
       }
       if (msg.type === 'status-refresh') {
+        try {
+          await cindy.node.request({ method: 'status', params: { refresh: true }, timeoutMs: 25000 });
+        } catch { /* publish still reports the current cached state */ }
         const publish = await publishHarness(true);
         channel.postMessage({ type: 'status-result', reqId: msg.reqId, ok: true, publish });
       }

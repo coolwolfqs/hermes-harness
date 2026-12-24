@@ -100,6 +100,16 @@ function modelCacheFilePath(options) {
   return path.join(path.dirname(settingsFilePath(options)), 'model-cache.json');
 }
 
+/** Redacted connection status cache path (never stores credentials). */
+function statusCacheFilePath(options) {
+  if (options && options.statusCacheFile) return options.statusCacheFile;
+  const env = envOf(options);
+  if (typeof env.HERMES_HARNESS_STATUS_CACHE === 'string' && env.HERMES_HARNESS_STATUS_CACHE.trim()) {
+    return env.HERMES_HARNESS_STATUS_CACHE.trim();
+  }
+  return path.join(path.dirname(settingsFilePath(options)), 'status-cache.json');
+}
+
 /** Hermes home root (respects HERMES_HOME; on Windows prefers %LOCALAPPDATA%\hermes when ~/.hermes is absent). */
 function hermesHome(options) {
   if (options && options.hermesHome) return options.hermesHome;
@@ -272,6 +282,7 @@ module.exports = {
   settingsFilePath,
   runtimeFilePath,
   modelCacheFilePath,
+  statusCacheFilePath,
   hermesHome,
   profileDir,
   profileConfigPath,

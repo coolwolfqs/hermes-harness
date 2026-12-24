@@ -51,6 +51,18 @@ function buildDiagnosticsReport(cfg, result) {
     if (!rs.ok && rs.error) rsParts.push('error=' + rs.error);
     lines.push('relatedSync: ' + rsParts.filter(Boolean).join(' '));
   }
+  if (result.timings && typeof result.timings === 'object') {
+    const timingParts = [];
+    for (const key of ['versionMs', 'acpCheckMs', 'sshMs', 'httpMs', 'totalMs']) {
+      const value = result.timings[key];
+      if (typeof value === 'number' && Number.isFinite(value)) timingParts.push(key.replace(/Ms$/, '') + '=' + Math.round(value) + 'ms');
+    }
+    if (timingParts.length) lines.push('timings: ' + timingParts.join(' '));
+  }
+  if (result.updateLock && result.updateLock.active) {
+    const lock = result.updateLock;
+    lines.push('updateLock: active' + (lock.pid ? ' (pid=' + lock.pid + ')' : '') + (lock.source ? ' source=' + lock.source : ''));
+  }
   if (result.provider) {
     var providerParts = [String(result.provider.id || '')];
     if (result.provider.auto) providerParts.push('auto=' + (result.provider.autoSource || 'true'));
@@ -107,6 +119,10 @@ function buildSuggestions(result) {
   for (const check of failed) {
     const id = String(check.id || '');
     const error = String(check.error || '');
+    if (error === 'hermes-update-in-progress' || /another hermes update is already running|update is already in progress/i.test(error)) {
+      add('hermes-update', id, 'A Hermes update is in progress; wait for it to finish, then check the connection again.', 'warning');
+      continue;
+    }
     if (id === 'baseUrl') add('http-url', id, 'Enter a valid HTTPS base URL (or a confirmed plaintext HTTP URL).', 'error');
     if (id === 'security') add('http-https', id, 'Use https://, or confirm the plaintext HTTP risk in settings and save again.', 'error');
     if (id === 'token') add('http-token', id, 'Enter and save the Hermes API Token in the settings page.', 'error');
@@ -132,7 +148,8 @@ function buildSuggestions(result) {
   }
   if (result && result.ok === false && result.error && !out.length) {
     const code = String(result.error);
-    if (result.mode === 'ssh' && /sshHost|invalid-ssh/i.test(code)) add('ssh-target', '', 'Check the SSH target format, host reachability and login permission.', 'error');
+    if (code === 'hermes-update-in-progress') add('hermes-update', '', 'A Hermes update is in progress; wait for it to finish, then check the connection again.', 'warning');
+    else if (result.mode === 'ssh' && /sshHost|invalid-ssh/i.test(code)) add('ssh-target', '', 'Check the SSH target format, host reachability and login permission.', 'error');
     else if (/profile/i.test(code)) add('fix-config', '', 'Fix the profile name or settings values and save again.', 'error');
     else add('generic-check', '', 'Resolve the failed checks and run diagnostics again.', 'warning');
   }

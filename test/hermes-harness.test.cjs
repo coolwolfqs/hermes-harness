@@ -210,6 +210,127 @@ test('worker status and config read/write without reading Hermes .env', async ()
   }
 });
 
+test('worker status runs local checks in parallel, caches results and supports forced refresh', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const log = path.join(dir, 'status.log');
+  const bin = path.join(dir, 'hermes-status');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+const started = Date.now();
+const wait = args.includes('--version') ? 300 : 380;
+setTimeout(() => {
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, started, ended: Date.now() }) + '\\n');
+  if (args.includes('--version')) console.log('Hermes Agent v1.2.3');
+  else console.log('Hermes ACP check OK');
+}, wait);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const first = await worker.call('status');
+    assert.equal(first.result.ok, true);
+    assert.equal(first.result.cache.hit, false);
+    assert.equal(first.result.cache.source, 'live');
+    assert.equal(first.result.timings.versionMs >= 250, true);
+    assert.equal(first.result.timings.acpCheckMs >= 300, true);
+    assert.equal(first.result.timings.totalMs < first.result.timings.versionMs + first.result.timings.acpCheckMs - 100, true);
+    let lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(JSON.parse);
+    assert.equal(lines.length, 2);
+    assert.equal(Math.abs(lines[0].started - lines[1].started) < 200, true);
+
+    const secondStart = Date.now();
+    const second = await worker.call('status');
+    assert.equal(second.result.ok, true);
+    assert.equal(second.result.cache.hit, true);
+    assert.equal(second.result.cache.source, 'memory');
+    assert.equal(second.result.cache.stale, false);
+    assert.equal(second.result.cache.refreshing, false);
+    assert.equal(Date.now() - secondStart < 500, true);
+    lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 2);
+
+    const forced = await worker.call('status', { refresh: true });
+    assert.equal(forced.result.ok, true);
+    assert.equal(forced.result.cache.hit, false);
+    assert.equal(forced.result.cache.source, 'live');
+    lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    assert.equal(lines.length, 4);
+    const cacheFile = path.join(dir, 'status-cache.json');
+    assert.equal(fs.existsSync(cacheFile), true);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker status detects a live Hermes update marker immediately and reports actionable diagnostics', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const hermesHome = path.join(dir, 'hermes-home');
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.writeFileSync(path.join(hermesHome, 'config.yaml'), 'model: {}\n');
+  fs.writeFileSync(path.join(hermesHome, '.hermes-update-in-progress'), String(process.pid) + '\n' + Math.floor(Date.now() / 1000) + '\n');
+  const log = path.join(dir, 'update-status.log');
+  const bin = path.join(dir, 'hermes-update');
+  const script = `#!${process.execPath}\nconst fs = require('fs');\nfs.appendFileSync(${JSON.stringify(log)}, 'ran\\n');\nsetTimeout(() => console.log('Hermes Agent v1.2.3'), 3000);\n`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = { mode: 'local', profile: 'default', hermesPath: binPath, sshHost: '', sshCwd: '' };
+  config.writeConfig(cfg, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg, [{ id: 'custom:demo:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HOME: hermesHome, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const started = Date.now();
+    const status = await worker.call('status');
+    assert.equal(Date.now() - started < 1500, true);
+    assert.equal(status.result.ok, false);
+    assert.equal(status.result.errorCode, 'hermes-update-in-progress');
+    assert.equal(status.result.retryable, true);
+    assert.equal(status.result.updateLock.active, true);
+    assert.equal(fs.existsSync(log), false, 'status should not spawn hermes while update marker is active');
+
+    const diag = await worker.call('runDiagnostics', {});
+    assert.equal(diag.result.ok, false);
+    assert.equal(diag.result.error, 'hermes-update-in-progress');
+    assert.equal(diag.result.structuredError.code, 'hermes-update-in-progress');
+    assert.equal(diag.result.structuredError.retryable, true);
+    assert.equal(diag.result.structuredError.suggestion, 'hermes-update');
+    assert.equal(diag.result.suggestions.some((s) => s.code === 'hermes-update'), true);
+    assert.match(diag.result.report, /updateLock: active/);
+    assert.match(diag.result.report, /timings: version=0ms acpCheck=0ms total=\d+ms/);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker status classifies Hermes update lock text from CLI output', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const bin = path.join(dir, 'hermes-busy');
+  const script = `#!${process.execPath}
+const args = process.argv.slice(2);
+console.error('Another Hermes update is already running (started 1m ago, process 12345)');
+process.exit(args.includes('--version') ? 1 : 2);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'default', hermesPath: binPath, sshHost: '', sshCwd: '' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const status = await worker.call('status');
+    assert.equal(status.result.ok, false);
+    assert.equal(status.result.errorCode, 'hermes-update-in-progress');
+    assert.equal(status.result.retryable, true);
+    assert.equal(status.result.output, '');
+  } finally {
+    worker.stop();
+  }
+});
+
 function runEntry(entry, env, inputs, onReady, args) {
   const child = spawn(process.execPath, [path.join(ROOT, entry), ...(args || [])], {
     env: isolateEnv(env), stdio: ['pipe', 'pipe', 'pipe'],
