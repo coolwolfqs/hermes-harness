@@ -30,6 +30,7 @@ class FakeElement {
     this.placeholder = '';
     this.href = '';
     this.download = '';
+    this.files = [];
   }
   get textContent() { return this._text; }
   set textContent(value) { this._text = String(value == null ? '' : value); }
@@ -158,6 +159,20 @@ function buildSettingsHarness(options) {
     switch (msg.type) {
       case 'config-get':
         return { type: 'config-result', reqId: msg.reqId, ok: true, config: initialConfig };
+      case 'export-config':
+        if (options && options.exportResult) return Object.assign({ type: 'export-config-result', reqId: msg.reqId }, options.exportResult);
+        return { type: 'export-config-result', reqId: msg.reqId, ok: true, result: {
+          ok: true, schemaVersion: 1, exportedAt: '2026-12-24T08:00:00.000Z',
+          filename: 'hermes-harness-config-20261224-160000.json',
+          text: JSON.stringify({ schemaVersion: 1, exportedAt: '2026-12-24T08:00:00.000Z', generator: 'hermes-harness', config: Object.assign({}, initialConfig, { allowInsecureHttp: false }) }, null, 2) + '\n',
+        } };
+      case 'preview-import-config':
+        if (options && options.importPreview) return Object.assign({ type: 'preview-import-config-result', reqId: msg.reqId }, options.importPreview);
+        return { type: 'preview-import-config-result', reqId: msg.reqId, ok: true, result: {
+          ok: true, schemaVersion: 1, needsInsecureConfirmation: false, warnings: [],
+          config: Object.assign({}, initialConfig, { profile: 'work' }),
+          changed: [{ key: 'profile', from: initialConfig.profile, to: 'work' }], changedCount: 1,
+        } };
       case 'config-save':
         return { type: 'config-save-result', reqId: msg.reqId, ok: true, config: msg.config, publish, sync: publish.sync };
       case 'provider-list':
@@ -766,6 +781,163 @@ test('settings page renders failure states for actions, provider load, config lo
   assert.ok(!JSON.stringify(tokenFail.requests).includes('new-secret-token'));
   assert.equal(tokenFail.fetchCalls.filter((c) => c.url === '/secrets/hermes_api_token').length, 1);
   assert.ok(!JSON.stringify(tokenFail.fetchCalls.filter((c) => c.url !== '/secrets/hermes_api_token')).includes('new-secret-token'));
+});
+
+test('settings page shows provider drift and triggers sync from connection health', async () => {
+  const h = buildSettingsHarness({
+    health: {
+      ok: true, state: 'degraded', reasonCode: 'provider-drift', mode: 'local',
+      hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
+      components: {
+        hermes: { state: 'healthy', found: true },
+        profile: { state: 'healthy', exists: true },
+        gateway: { state: 'healthy', status: 'running' },
+        modelCache: { state: 'healthy', modelCount: 2, fresh: true },
+        providerSync: {
+          state: 'drift', ok: true, providerId: 'newapi',
+          drift: { kinds: ['baseUrl', 'models', 'defaultModel'], models: { added: 1, removed: 2 } },
+        },
+        updateLock: { state: 'healthy', active: false },
+      },
+      lastSuccessAt: Date.now() - 60000, nextRefreshAt: Date.now() + 300000, lastError: null,
+    },
+  });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'connection-health'), 'health load');
+  await waitFor(() => elements['health-components'].textContent.includes('需同步'), 'drift component');
+  assert.equal(elements['health-state'].textContent, '需注意');
+  assert.match(elements['health-summary'].textContent, /供应商配置.*不一致/);
+  assert.match(elements['health-components'].textContent, /供应商同步: 需同步/);
+  assert.match(elements['health-components'].textContent, /base_url/);
+  assert.match(elements['health-components'].textContent, /模型清单 \+1\/-2/);
+  assert.match(elements['health-components'].textContent, /默认模型/);
+  assert.equal(elements['health-sync-btn'].hidden, false);
+
+  const healthBefore = requests.filter((r) => r.type === 'connection-health').length;
+  await elements['health-sync-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'sync-now'), 'sync-now request');
+  await waitFor(() => requests.filter((r) => r.type === 'connection-health').length > healthBefore, 'health reload after sync');
+  assert.equal(elements['message'].getAttribute('data-tone'), 'success');
+});
+
+test('settings page exports redacted config, previews import warnings and applies to form only', async () => {
+  const h = buildSettingsHarness({
+    importPreview: {
+      ok: true,
+      result: {
+        ok: true, schemaVersion: 1, needsInsecureConfirmation: true, changedCount: 2,
+        config: Object.assign({}, { mode: 'local', profile: 'work', hermesPath: '', cindyProviderId: 'newapi', syncScope: 'url+models', sshHost: '', sshCwd: '', sshPort: '', sshIdentityFile: '', sshProxyJump: '', sshHermesPath: '', sshExtraArgs: '', sshProfile: '', baseUrl: '', allowInsecureHttp: false }),
+        changed: [
+          { key: 'profile', from: 'cindy', to: 'work' },
+          { key: 'syncScope', from: 'url', to: 'url+models' },
+        ],
+        warnings: ['profile-config-missing', 'insecure-http-confirmation-required'],
+      },
+    },
+  });
+  const { elements, requests, downloads, blobs, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'provider-list'), 'init');
+
+  elements['api-token'].value = 'secret-must-not-export';
+  await elements['export-config-btn'].click();
+  await waitFor(() => downloads.length === 1, 'config export download');
+  assert.match(downloads[0].download, /^hermes-harness-config-\d{8}-\d{6}\.json$/);
+  assert.equal(downloads[0].href, 'blob:hermes-test-1');
+  assert.match(blobs[blobs.length - 1].parts.join(''), /"schemaVersion": 1/);
+  assert.ok(!blobs[blobs.length - 1].parts.join('').includes('secret-must-not-export'));
+  const exportReq = requests.find((r) => r.type === 'export-config');
+  assert.ok(exportReq);
+  assert.ok(!JSON.stringify(exportReq).includes('secret-must-not-export'));
+  assert.equal(elements['message'].getAttribute('data-tone'), 'success');
+
+  await elements['import-preview-btn'].click();
+  assert.match(elements['message'].textContent, /请先选择配置文件/);
+
+  elements['import-config-file'].files = [{ size: 220, text: async () => '{"schemaVersion":1}' }];
+  await elements['import-preview-btn'].click();
+  await waitFor(() => elements['import-preview'].hidden === false, 'import preview');
+  assert.equal(elements['import-apply-btn'].hidden, false);
+  assert.match(elements['import-preview'].textContent, /导入预览/);
+  assert.match(elements['import-preview'].textContent, /profile: cindy -> work/);
+  assert.match(elements['import-preview'].textContent, /syncScope: url -> url\+models/);
+  assert.match(elements['import-preview'].textContent, /profile 在当前机器不存在/);
+  assert.match(elements['import-preview'].textContent, /明文 HTTP/);
+  assert.equal(elements['import-preview'].getAttribute('data-tone'), 'success');
+
+  const savesBefore = requests.filter((r) => r.type === 'config-save').length;
+  await elements['import-apply-btn'].click();
+  assert.equal(elements['profile'].value, 'work');
+  assert.equal(elements['sync-scope'].value, 'url+models');
+  assert.match(elements['message'].textContent, /已填入表单/);
+  assert.equal(elements['import-apply-btn'].hidden, true);
+  assert.equal(requests.filter((r) => r.type === 'config-save').length, savesBefore);
+});
+
+test('settings page requires a fresh token and risk confirmation after importing plaintext HTTP', async () => {
+  const imported = {
+    mode: 'http', profile: 'work', hermesPath: '', cindyProviderId: '', syncScope: 'url',
+    sshHost: '', sshCwd: '', sshPort: '', sshIdentityFile: '', sshProxyJump: '', sshHermesPath: '',
+    sshExtraArgs: '', sshProfile: '', baseUrl: 'http://bridge.example:8642', allowInsecureHttp: false,
+  };
+  const h = buildSettingsHarness({
+    importPreview: {
+      ok: true,
+      result: {
+        ok: true, schemaVersion: 1, needsInsecureConfirmation: true, changedCount: 2,
+        config: imported,
+        changed: [
+          { key: 'mode', from: 'local', to: 'http' },
+          { key: 'baseUrl', from: '', to: 'http://bridge.example:8642' },
+        ],
+        warnings: ['insecure-http-confirmation-required'],
+      },
+    },
+  });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'provider-list'), 'init');
+  elements['import-config-file'].files = [{ size: 200, text: async () => '{"schemaVersion":1}' }];
+  await elements['import-preview-btn'].click();
+  await waitFor(() => elements['import-preview'].hidden === false, 'import preview');
+  await elements['import-apply-btn'].click();
+  assert.equal(elements['mode'].value, 'http');
+  assert.equal(elements['base-url'].value, 'http://bridge.example:8642');
+  assert.equal(elements['allow-insecure'].checked, false);
+  assert.equal(elements['insecure-warning'].hidden, false);
+  assert.equal(elements['api-token'].value, '');
+
+  elements['allow-insecure'].checked = true;
+  await elements['save'].click();
+  assert.match(elements['message'].textContent, /导入 HTTP 配置后需重新填写 API Token/);
+  assert.equal(requests.some((r) => r.type === 'config-save'), false);
+
+  elements['api-token'].value = 'fresh-vault-token';
+  await elements['save'].click();
+  await waitFor(() => requests.some((r) => r.type === 'config-save'), 'http save');
+  const saved = requests.find((r) => r.type === 'config-save');
+  assert.equal(saved.config.mode, 'http');
+  assert.equal(saved.config.allowInsecureHttp, true);
+  assert.ok(!JSON.stringify(saved).includes('fresh-vault-token'));
+  assert.equal(elements['message'].getAttribute('data-tone'), 'success');
+});
+
+test('settings page reports export and import preview failures', async () => {
+  const h = buildSettingsHarness({
+    fail: ['export-config'],
+    importPreview: { ok: true, result: { ok: false, error: 'unsupported-config-version', structuredError: { code: 'unsupported-config-version', suggestion: 'config-import-fix' } } },
+  });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'provider-list'), 'init');
+  await elements['export-config-btn'].click();
+  assert.equal(elements['message'].getAttribute('data-tone'), 'error');
+  assert.match(elements['message'].textContent, /导出配置失败/);
+
+  elements['import-config-file'].files = [{ size: 100, text: async () => '{"schemaVersion":99}' }];
+  await elements['import-preview-btn'].click();
+  await waitFor(() => elements['import-preview'].hidden === false, 'import failure preview');
+  assert.equal(elements['import-apply-btn'].hidden, true);
+  assert.equal(elements['import-preview'].getAttribute('data-tone'), 'error');
+  assert.match(elements['import-preview'].textContent, /配置文件版本不受支持/);
+  assert.match(elements['import-preview'].textContent, /请检查配置文件格式/);
 });
 
 test('settings page renders all four host locales without missing strings', async () => {

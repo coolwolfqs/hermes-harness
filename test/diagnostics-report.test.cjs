@@ -167,3 +167,37 @@ test('builds actionable localized suggestion codes for failed checks and include
   assert.match(withCaps, /httpCapabilities: v1\.0\.8 runtime=server tools=remote features=4 sessions=close,fork,list,resume/);
   assert.match(withCaps, /relatedSync: sync-fedcba987654 ok newapi url/);
 });
+
+test('diagnostics report includes status cache recovery details and provider drift guidance', () => {
+  const suggestions = report.buildSuggestions({
+    ok: false,
+    mode: 'local',
+    providerDrift: { kinds: ['baseUrl', 'models'], baseUrlChanged: true, models: { added: 1, removed: 1 }, defaultModelChanged: false },
+    checks: [{ id: 'sync', ok: true, value: 'scope=full changed=yes changes=2' }],
+  });
+  const drift = suggestions.find((s) => s.code === 'provider-drift');
+  assert.ok(drift);
+  assert.equal(drift.checkId, 'sync');
+  assert.equal(drift.severity, 'warning');
+
+  const importError = report.buildSuggestions({ ok: false, mode: '', error: 'unsupported-config-version', checks: [] });
+  assert.deepEqual(importError.map((s) => s.code), ['config-import-fix']);
+
+  const text = report.buildDiagnosticsReport(
+    { mode: 'local', profile: 'cindy', syncScope: 'url' },
+    {
+      ok: false, generatedAt: '2026-12-24T00:00:00.000Z', pluginVersion: '1.20.0',
+      checks: [],
+      statusCache: {
+        ok: false, failureCount: 2, lastAttemptAt: 1766550000000,
+        lastSuccessAt: 1766540000000, nextRetryAt: 1766550060000, errorCode: 'timeout',
+      },
+      providerDrift: { kinds: ['baseUrl', 'models'], baseUrlChanged: true, models: { added: 1, removed: 1 } },
+      modelCache: { source: 'local', modelCount: 2, fresh: true },
+      suggestions,
+    },
+  );
+  assert.match(text, /statusCache: ok=false failures=2 lastAttemptAt=1766550000000 lastSuccessAt=1766540000000 nextRetryAt=1766550060000 errorCode=timeout/);
+  assert.match(text, /- \[warning\] provider-drift:/);
+  assert.ok(!text.includes('old config text'));
+});

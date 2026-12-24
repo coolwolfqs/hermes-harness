@@ -1,6 +1,16 @@
 # Changelog
 
-本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.19.0`**（上一稳定版 `1.18.4`）。
+本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.20.0`**（上一稳定版 `1.19.0`）。
+
+## `1.20.0`
+
+- 发布日期：2026-12-24
+- 平台验证：macOS（MacBook Pro）、Linux `10.1.1.55`（130 项全量测试）、GitHub Actions 三平台 CI（macOS / Windows / Linux）
+- 主要变更：
+  - **状态缓存恢复与统一健康度（M1）**：`node/status-cache.cjs` 升级为 v2 并兼容 v1 迁移，失败时保留 `lastSuccess` 快照；失败重试按 30 秒 → 60 秒 → 2 分钟 → 5 分钟封顶指数退避，更新锁保持 15 秒短 TTL；损坏、非法或超大缓存安全回退并可重写；`status` / `connectionHealth` 返回 `lastAttemptAt`、`lastSuccessAt`、`lastSuccess`、`failureCount`、`nextRetryAt`；`hermes_status` 工具附加精简 `health` 摘要且复用本次状态/模型缓存/同步结果，不额外启动 Hermes CLI；诊断报告新增 `statusCache` 摘要与状态恢复建议。
+  - **供应商配置漂移检测与同步闭环（M2）**：本机模式只读检测 Hermes profile 与当前 Cindy 供应商在 `base_url`、模型清单、默认模型上的差异（按同步范围）；`connectionHealth.components.providerSync` 区分 `healthy / drift / skipped / unknown / degraded`，附差异类型与数量；发现漂移时健康度降级为 `provider-drift`，设置页显示“立即同步供应商配置”引导；诊断新增 `provider-drift` 建议；SSH/HTTP 保持 `unknown`，无供应商保持 `skipped`，同步后复检恢复健康。
+  - **配置导出 / 导入与迁移（M3）**：新增 `node/config-transfer.cjs`、worker `exportConfig` / `previewImportConfig` RPC、主页面转发和设置页导入导出入口；导出 `hermes-harness-config-YYYYMMDD-HHMMSS.json` 仅含 schemaVersion、时间、生成器与白名单非密钥配置字段，不含 Token/密钥/缓存/历史，`allowInsecureHttp` 强制 false；导入预览限制 64 KB、校验版本与字段白名单、返回字段差异与警告（不兼容路径、缺失 hermes/profile/SSH 私钥、明文 HTTP 确认），只填入表单不自动保存；明文 HTTP 导入必须重新勾选风险确认，HTTP 配置导入后需重新填写 Token；补齐 `config-import-fix` 建议与四语言文案。
+  - **三平台 CI 与工程收口（M4）**：新增 `.github/workflows/ci.yml`，在 macOS / Windows / Linux 上以 Node.js 24 运行 `npm run verify` 与 `npm run stage`；新增 `test/config-transfer.test.cjs`、状态缓存恢复/退避/迁移/超大文件、漂移闭环、`hermes_status.health` 摘要、导入 HTTP Token 确认等回归测试；更新四份 README、发布记录与本规划文档。
 
 ## `1.19.0`
 

@@ -1587,6 +1587,8 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
   const sent = [];
   const putBodies = [];
   let syncCalls = 0;
+  let statusCalls = 0;
+  let healthCalls = 0;
   let failSync = false;
   let activeSyncs = 0;
   let maxActiveSyncs = 0;
@@ -1607,7 +1609,29 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
     cindy: {
       node: {
         async request(req) {
-          if (req.method === 'status') return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+          if (req.method === 'status') {
+            statusCalls += 1;
+            return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+          }
+          if (req.method === 'connectionHealth') {
+            healthCalls += 1;
+            return { ok: true, result: {
+              ok: true, state: 'degraded', reasonCode: 'provider-drift', mode: 'local',
+              hostLabel: 'MyHost', targetLabel: 'MyHost · work', generatedAt: '2026-12-24T00:00:00.000Z',
+              failureCount: 1, lastAttemptAt: 1766550000000, lastSuccessAt: 1766540000000,
+              nextRefreshAt: 1766550300000, nextRetryAt: 1766550030000, lastError: 'provider-drift',
+              components: {
+                hermes: { state: 'healthy', found: true, source: 'configured', failureCount: 1, lastSuccessAt: 1766540000000, nextRetryAt: 1766550030000 },
+                profile: { state: 'healthy', exists: true, profile: 'work' },
+                gateway: { state: 'unknown', probeState: 'unknown', probed: false, ms: 0, detail: 'not probed' },
+                modelCache: { state: 'healthy', source: 'local', modelCount: 2, fresh: true, lastError: null },
+                providerSync: { state: 'drift', checked: true, providerId: 'acme', scope: 'full', drift: { changed: true, kinds: ['baseUrl', 'models'], baseUrlChanged: true, models: { added: 1, removed: 2 }, defaultModelChanged: false } },
+                updateLock: { state: 'healthy', active: false, source: '' },
+              },
+              status: { ok: true, output: 'FULL STATUS OUTPUT SHOULD NOT BE COPIED' },
+              lastSuccess: { at: 1766540000000, output: 'FULL OUTPUT', version: 'v1.2.3', target: 'profile work', timings: { versionMs: 10 } },
+            } };
+          }
           if (req.method === 'models') return { ok: true, result: [] };
           if (req.method === 'http/configure') return { ok: true, result: { ok: false, active: false } };
           if (req.method === 'setConfig') return { ok: true, result: { ok: true, config: Object.assign({}, req.params) } };
@@ -1644,9 +1668,15 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
 
   // Concurrent status tool and config save must not overlap worker sync requests.
   const channel = FakeBroadcastChannel.last;
+  const statusBeforeTool = statusCalls;
+  const healthBeforeTool = healthCalls;
   const toolPromise = hostHandler({ type: 'tool-call', tool: 'hermes_status', callId: 'call-1' });
   const savePromise = channel.onmessage({ data: { type: 'config-save', reqId: 'save-concurrent', config: { mode: 'local', profile: 'work' } } });
   await Promise.all([toolPromise, savePromise]);
+  // One status request for the tool and one for the concurrent config-save publish;
+  // the optional health summary adds no extra status/CLI request.
+  assert.equal(statusCalls, statusBeforeTool + 2);
+  assert.equal(healthCalls, healthBeforeTool + 1);
   assert.equal(maxActiveSyncs, 1);
   const toolResult = sent.find((m) => m.type === 'tool-result' && m.callId === 'call-1');
   assert.ok(toolResult && toolResult.ok);
@@ -1656,6 +1686,19 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
   assert.equal(typeof toolResult.result.sync.lastSuccessAt, 'number');
   assert.equal(toolResult.result.sync.failureCount, 0);
   assert.equal(toolResult.result.publish.sync.status, 'ok');
+  assert.equal(toolResult.result.health.state, 'degraded');
+  assert.equal(toolResult.result.health.reasonCode, 'provider-drift');
+  assert.equal(toolResult.result.health.failureCount, 1);
+  assert.equal(toolResult.result.health.lastAttemptAt, 1766550000000);
+  assert.equal(toolResult.result.health.lastSuccessAt, 1766540000000);
+  assert.equal(toolResult.result.health.nextRetryAt, 1766550030000);
+  assert.equal(toolResult.result.health.components.providerSync.state, 'drift');
+  assert.deepEqual(toolResult.result.health.components.providerSync.drift.kinds, ['baseUrl', 'models']);
+  assert.equal(toolResult.result.health.components.providerSync.drift.models.added, 1);
+  assert.equal(toolResult.result.health.lastSuccess.version, 'v1.2.3');
+  assert.equal(toolResult.result.health.lastSuccess.output, undefined);
+  assert.equal(toolResult.result.health.status, undefined);
+  assert.ok(!JSON.stringify(toolResult.result.health).includes('FULL STATUS OUTPUT'));
   const saved = posted.find((m) => m.reqId === 'save-concurrent');
   assert.equal(saved.ok, true);
   assert.equal(saved.sync.status, 'ok');
@@ -2786,7 +2829,7 @@ test('worker diagnostics center collects checks and builds a redacted report', a
   const home = path.join(dir, 'home');
   const profileDir = path.join(home, '.hermes', 'profiles', 'work');
   fs.mkdirSync(profileDir, { recursive: true });
-  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  provider: newapi\n  base_url: https://old.example/v1\n  default: deepseek-v4.1-flash\nproviders:\n  newapi:\n    base_url: https://old.example/v1\n');
+  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model:\n  provider: newapi\n  base_url: http://10.1.1.22:3000/v1\n  default: deepseek-v4.1-flash\nproviders:\n  newapi:\n    base_url: http://10.1.1.22:3000/v1\n');
   const bin = path.join(dir, 'hermes-diag');
   const script = `#!${process.execPath}
 const readline = require('readline');
@@ -3335,6 +3378,290 @@ test('worker status includes hostLabel and targetLabel for local mode', async ()
     const expectedHost = String(os.hostname() || '').trim().replace(/\.local$/i, '');
     assert.equal(res.result.hostLabel, expectedHost);
     assert.equal(res.result.targetLabel, expectedHost + ' · work');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker status preserves last success during failures, backs off and recovers after restart', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'work'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hermes', 'profiles', 'work', 'config.yaml'), 'model: {}\n');
+  const log = path.join(dir, 'status.log');
+  const flag = path.join(dir, 'fail.flag');
+  const bin = path.join(dir, 'hermes-backoff');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const path = require('path');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (fs.existsSync(${JSON.stringify(flag)})) {
+  console.error('simulated cli failure');
+  process.exit(1);
+}
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('Hermes ACP check OK'); process.exit(0); }
+if (args.includes('status')) { console.log('Gateway: running'); process.exit(0); }
+if (args.some((a) => String(a).includes('acp'))) {
+  const readline = require('readline');
+  readline.createInterface({ input: process.stdin }).on('line', (line) => {
+    let msg; try { msg = JSON.parse(line); } catch { return; }
+    if (msg.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }));
+    else if (msg.method === 'session/new') console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'backoff-s1', models: { availableModels: [] } } }));
+  });
+}
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: binPath });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const env = { HOME: home, HERMES_HARNESS_SETTINGS: settings };
+  const firstWorker = spawnWorker(env);
+  let firstStored = 0;
+  let firstSuccessAt = 0;
+  let logCount = 0;
+  try {
+    const first = await firstWorker.call('status');
+    assert.equal(first.result.ok, true);
+    assert.equal(first.result.failureCount, 0);
+    assert.equal(first.result.lastSuccessAt, first.result.lastAttemptAt);
+    firstStored = first.result.cache.storedAt;
+    firstSuccessAt = first.result.lastSuccessAt;
+    assert.match(first.result.lastSuccess.output, /v1\.2\.3/);
+    logCount = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+
+    fs.writeFileSync(flag, '1');
+    const failed = await firstWorker.call('status', { refresh: true });
+    assert.equal(failed.result.ok, false);
+    assert.equal(failed.result.failureCount, 1);
+    assert.equal(failed.result.lastSuccessAt, firstSuccessAt);
+    assert.match(failed.result.lastSuccess.output, /v1\.2\.3/);
+    assert.equal(failed.result.lastAttemptAt, failed.result.cache.storedAt);
+    assert.ok(failed.result.cache.storedAt > firstStored);
+    assert.equal(failed.result.cache.ttlMs, 30000);
+    assert.equal(failed.result.cache.nextRetryAt, failed.result.cache.storedAt + 30000);
+    logCount = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+
+    const cached = await firstWorker.call('status');
+    assert.equal(cached.result.ok, false);
+    assert.equal(cached.result.cache.hit, true);
+    assert.equal(cached.result.cache.source, 'memory');
+    assert.equal(cached.result.failureCount, 1);
+    assert.equal(cached.result.lastSuccessAt, firstSuccessAt);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, logCount, 'failure cache must not spawn Hermes CLI again');
+
+    const diag = await firstWorker.call('runDiagnostics', {});
+    assert.equal(diag.result.statusCache.ok, false);
+    assert.equal(diag.result.statusCache.failureCount, 1);
+    assert.equal(diag.result.statusCache.lastSuccessAt, firstSuccessAt);
+    assert.match(diag.result.report, /statusCache: ok=false failures=1 lastAttemptAt=\d+ lastSuccessAt=\d+/);
+    logCount = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+
+    const secondFail = await firstWorker.call('status', { refresh: true });
+    assert.equal(secondFail.result.failureCount, 2);
+    assert.equal(secondFail.result.lastSuccessAt, firstSuccessAt);
+    assert.equal(secondFail.result.cache.ttlMs, 60000);
+    assert.equal(secondFail.result.cache.nextRetryAt, secondFail.result.cache.storedAt + 60000);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, logCount + 2);
+
+    const health = await firstWorker.call('connectionHealth', { config: cfg.config, light: true });
+    assert.equal(health.result.state, 'blocked');
+    assert.equal(health.result.reasonCode, 'status-failed');
+    assert.equal(health.result.failureCount, 2);
+    assert.equal(health.result.lastSuccessAt, firstSuccessAt);
+    assert.equal(health.result.lastSuccess.output.includes('v1.2.3'), true);
+    assert.equal(health.result.components.hermes.failureCount, 2);
+    assert.equal(health.result.components.hermes.lastSuccessAt, firstSuccessAt);
+    assert.ok(health.result.nextRetryAt > 0);
+  } finally {
+    firstWorker.stop();
+  }
+
+  const secondWorker = spawnWorker(env);
+  try {
+    const fromDisk = await secondWorker.call('status');
+    assert.equal(fromDisk.result.ok, false);
+    assert.equal(fromDisk.result.cache.hit, true);
+    assert.equal(fromDisk.result.cache.source, 'disk');
+    assert.equal(fromDisk.result.failureCount, 2);
+    assert.equal(fromDisk.result.lastSuccessAt, firstSuccessAt);
+    assert.match(fromDisk.result.lastSuccess.output, /v1\.2\.3/);
+    assert.equal(fromDisk.result.cache.ttlMs, 60000);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, logCount + 2, 'restart must reuse failure cache within backoff');
+
+    fs.unlinkSync(flag);
+    const recovered = await secondWorker.call('status', { refresh: true });
+    assert.equal(recovered.result.ok, true);
+    assert.equal(recovered.result.failureCount, 0);
+    assert.ok(recovered.result.lastSuccessAt > firstSuccessAt);
+    assert.match(recovered.result.lastSuccess.output, /v1\.2\.3/);
+    assert.equal(recovered.result.cache.ttlMs, 300000);
+    assert.equal(recovered.result.nextRetryAt, null);
+  } finally {
+    secondWorker.stop();
+  }
+});
+
+test('worker detects provider drift read-only and returns to healthy after sync', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileFile = path.join(profileDir, 'config.yaml');
+  const original = 'model:\n  default: old-model\n  provider: acme\n  base_url: https://old.example/v1\nproviders:\n  acme:\n    base_url: https://old.example/v1\n    model: old-model\n    models:\n      m1: {}\n      old-model: {}\n';
+  fs.writeFileSync(profileFile, original);
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+  db.prepare('INSERT INTO custom_providers (id,name,runtimes) VALUES (?,?,?)').run('acme', 'Acme', JSON.stringify({
+    pi: { baseUrl: 'https://new.example/v1', models: [{ id: 'm1' }, { id: 'm2' }] },
+  }));
+  db.close();
+  const bin = path.join(dir, 'hermes-drift');
+  const script = `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('Hermes ACP check OK'); process.exit(0); }
+if (args.includes('status')) { console.log('Gateway: running'); process.exit(0); }
+process.exit(0);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({
+    mode: 'local', profile: 'work', hermesPath: binPath, sshHost: '', sshCwd: '',
+    cindyProviderId: 'acme', syncScope: 'full',
+  });
+  assert.equal(cfg.ok, true);
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg.config, [{ id: 'custom:acme:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const drift = await worker.call('connectionHealth', { config: cfg.config });
+    assert.equal(drift.result.ok, true);
+    assert.equal(drift.result.state, 'degraded');
+    assert.equal(drift.result.reasonCode, 'provider-drift');
+    assert.equal(drift.result.components.providerSync.state, 'drift');
+    assert.equal(drift.result.components.providerSync.providerId, 'acme');
+    assert.deepEqual(drift.result.components.providerSync.drift.kinds, ['baseUrl', 'models', 'defaultModel']);
+    assert.equal(drift.result.components.providerSync.drift.baseUrlChanged, true);
+    assert.deepEqual(drift.result.components.providerSync.drift.models, { added: 1, removed: 1 });
+    assert.equal(drift.result.components.providerSync.drift.defaultModelChanged, true);
+    assert.ok(!JSON.stringify(drift.result).includes('old-model'));
+    assert.ok(!JSON.stringify(drift.result).includes('https://old.example/v1'));
+    assert.equal(fs.readFileSync(profileFile, 'utf8'), original, 'drift detection must be read-only');
+
+    const sync = await worker.call('syncFromCindy', {});
+    assert.equal(sync.result.ok, true);
+    assert.equal(sync.result.changed, true);
+    const text = fs.readFileSync(profileFile, 'utf8');
+    assert.equal(yamlSync.getScalar(text, ['providers', 'acme', 'base_url']), 'https://new.example/v1');
+    assert.equal(yamlSync.getScalar(text, ['model', 'base_url']), 'https://new.example/v1');
+    assert.equal(yamlSync.getScalar(text, ['model', 'default']), 'm1');
+
+    const healthy = await worker.call('connectionHealth', { config: cfg.config, refresh: true });
+    assert.equal(healthy.result.state, 'healthy');
+    assert.equal(healthy.result.reasonCode, 'all-good');
+    assert.equal(healthy.result.components.providerSync.state, 'healthy');
+    assert.equal(healthy.result.components.providerSync.drift, undefined);
+    assert.equal(healthy.result.components.providerSync.lastSync.ok, true);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker connection health reports skipped provider sync when no supplier is configured', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(path.join(profileDir, 'config.yaml'), 'model: {}\n');
+  const cindy = path.join(dir, 'cindy');
+  fs.mkdirSync(cindy, { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(cindy, 'cindy-test.db'));
+  db.exec('CREATE TABLE custom_providers (id text PRIMARY KEY NOT NULL, name text NOT NULL, runtimes text NOT NULL)');
+  db.close();
+  const bin = path.join(dir, 'hermes-skip');
+  const script = `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('Hermes ACP check OK'); process.exit(0); }
+if (args.includes('status')) { console.log('Gateway: running'); process.exit(0); }
+process.exit(0);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: binPath, sshHost: '', sshCwd: '', cindyProviderId: '' });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg.config, [{ id: 'custom:none:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings, CINDY_DATA_DIR: cindy });
+  try {
+    const health = await worker.call('connectionHealth', { config: cfg.config });
+    assert.equal(health.result.state, 'healthy');
+    assert.equal(health.result.reasonCode, 'all-good');
+    assert.equal(health.result.components.providerSync.state, 'skipped');
+    assert.equal(health.result.components.providerSync.providerId, '');
+    assert.equal(health.result.components.providerSync.reason, 'no-provider-configured');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker exports redacted config and previews imports with warnings and structured errors', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const settings = path.join(dir, 'settings.json');
+  config.writeConfig({ mode: 'local', profile: 'cindy', hermesPath: '', cindyProviderId: '', syncScope: 'url' }, { settingsFile: settings });
+  const worker = spawnWorker({ HOME: home, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const exported = await worker.call('exportConfig', {
+      config: {
+        mode: 'local', profile: 'work', hermesPath: '', cindyProviderId: '', syncScope: 'url+models',
+        baseUrl: 'https://api.example/v1', allowInsecureHttp: true,
+        apiToken: 'must-not-be-exported', token: 'also-not-exported',
+      },
+    });
+    assert.equal(exported.result.ok, true);
+    assert.match(exported.result.filename, /^hermes-harness-config-\d{8}-\d{6}\.json$/);
+    const text = exported.result.text;
+    assert.ok(!text.includes('must-not-be-exported'));
+    assert.ok(!text.includes('also-not-exported'));
+    assert.ok(!text.includes('apiToken'));
+    const parsed = JSON.parse(text);
+    assert.equal(parsed.schemaVersion, 1);
+    assert.equal(parsed.config.profile, 'work');
+    assert.equal(parsed.config.syncScope, 'url+models');
+    assert.equal(parsed.config.allowInsecureHttp, false);
+
+    const preview = await worker.call('previewImportConfig', { text });
+    assert.equal(preview.result.ok, true);
+    assert.ok(preview.result.changed.some((c) => c.key === 'profile' && c.from === 'cindy' && c.to === 'work'));
+    assert.equal(preview.result.config.allowInsecureHttp, false);
+    assert.ok(Array.isArray(preview.result.warnings));
+
+    const httpExport = await worker.call('exportConfig', {
+      config: { mode: 'http', profile: 'work', baseUrl: 'http://bridge.example:8642', allowInsecureHttp: true },
+    });
+    assert.equal(httpExport.result.ok, true);
+    assert.ok(!httpExport.result.text.includes('secret'));
+    const httpPreview = await worker.call('previewImportConfig', { text: httpExport.result.text });
+    assert.equal(httpPreview.result.ok, true);
+    assert.equal(httpPreview.result.config.allowInsecureHttp, false);
+    assert.equal(httpPreview.result.needsInsecureConfirmation, true);
+    assert.ok(httpPreview.result.warnings.includes('insecure-http-confirmation-required'));
+
+    const bad = await worker.call('previewImportConfig', { text: JSON.stringify({ schemaVersion: 1, config: { mode: 'local' }, unexpected: true }) });
+    assert.equal(bad.result.ok, false);
+    assert.equal(bad.result.error, 'invalid-config-file');
+    assert.equal(bad.result.structuredError.code, 'invalid-config-file');
+    assert.ok(bad.result.suggestions.some((s) => s.code === 'config-import-fix'));
+    assert.equal(fs.readFileSync(settings, 'utf8').includes('bridge.example'), false, 'preview must not modify saved settings');
   } finally {
     worker.stop();
   }

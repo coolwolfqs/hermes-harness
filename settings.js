@@ -19,6 +19,8 @@
   var lastDiagnosticReport = '';
   var lastDiscovery = null;
   var lastStatus = null;
+  var lastImportPreview = null;
+  var importRequiresToken = false;
 
   var STR = {
     'zh-CN': {
@@ -71,6 +73,41 @@
       healthNextRefresh: '下次自动刷新',
       healthLastError: '最近失败',
       healthNone: '无',
+      healthStateDrift: '需同步',
+      healthStateSkipped: '已跳过',
+      healthSummaryProviderDrift: 'Hermes profile 的供应商配置与 Cindy 当前配置不一致；请点击“立即同步供应商配置”。',
+      healthSummaryStatusFailed: '状态检测失败，已保留上次成功信息，稍后会按退避间隔自动重试。',
+      healthSyncNow: '立即同步供应商配置',
+      healthDriftBaseUrl: 'base_url',
+      healthDriftModels: '模型清单',
+      healthDriftDefault: '默认模型',
+      healthNextRetry: '下次重试',
+      healthFailures: '连续失败',
+      transferTitle: '配置导出与导入（不含密钥）',
+      transferHelp: '导出或导入非密钥连接配置（profile、路径、SSH、HTTP 地址、同步范围等）。不会包含 API Token 或任何密钥；明文 HTTP 导入后仍需重新确认风险。',
+      exportConfig: '导出配置',
+      exportingConfig: '导出中…',
+      exportConfigDone: '配置已导出（不含密钥）。',
+      exportConfigFailed: '导出配置失败',
+      importPreview: '预览导入配置',
+      importPreviewing: '读取中…',
+      importSelectFile: '请先选择配置文件。',
+      importPreviewTitle: '导入预览',
+      importPreviewNoChanges: '配置与当前一致，无需更改。',
+      importPreviewChanges: '将应用以下字段更改：',
+      importApply: '应用到表单（不会自动保存）',
+      importApplied: '已填入表单，请检查后点击“保存”或“保存并测试”。',
+      importPreviewFailed: '预览导入配置失败',
+      importReadFailed: '读取配置文件失败。',
+      importTokenRequired: '导入 HTTP 配置后需重新填写 API Token。',
+      importWarnings: {
+        'hermes-path-cleared': '原配置中的 hermes 路径不适用于当前系统，已清空；请重新探测或填写。',
+        'ssh-identity-cleared': '原配置中的 SSH 私钥路径不适用于当前系统，已清空。',
+        'hermes-path-unavailable': '导入的 hermes 路径在当前机器不可执行；请重新选择或留空自动探测。',
+        'ssh-identity-unavailable': '导入的 SSH 私钥文件在当前机器不存在；请检查或留空使用默认密钥。',
+        'profile-config-missing': '导入的 profile 在当前机器不存在；请先创建或选择已有 profile。',
+        'insecure-http-confirmation-required': '导入的是明文 HTTP 地址：需在表单中重新勾选风险确认并填写 Token 后才能保存。',
+      },
       modeLabel: '运行模式',
       modeLocal: '本机（运行这台电脑上的 Hermes）',
       modeSsh: 'SSH（在另一台节点上运行 Hermes）',
@@ -253,6 +290,8 @@
         'network-tls-proxy': '检测到网络、TLS、代理或超时问题；检查网络可达性、代理绕过规则和 TLS 稳定性。',
         'cindy-provider-unconfigured': 'Cindy 尚未配置自定义供应商，因此跳过供应商同步；如果由 Hermes 自己管理模型，这是正常状态。',
         'model-cache-stale': '模型缓存已过期或上次刷新失败；可在维护操作中刷新模型列表。',
+        'provider-drift': 'Hermes profile 的供应商配置与 Cindy 当前供应商不一致；请点击“立即同步”。',
+        'config-import-fix': '请检查配置文件格式、版本和大小，修正后重新导入。',
         'fix-config': '检查设置项格式后重新保存。',
         'generic-check': '按失败检查项提示修复后重新运行体检。'
       },
@@ -279,6 +318,9 @@
         'invalid-config': '设置内容无效。',
         'worker-failed': '插件后台请求失败。',
         'hermes-update-in-progress': 'Hermes 正在更新，请等待更新完成后重试。',
+        'config-file-too-large': '配置文件过大（上限 64 KB）。',
+        'invalid-config-file': '配置文件格式无效或包含未知字段。',
+        'unsupported-config-version': '配置文件版本不受支持。',
       },
       models: function (n) { return n + ' 个模型'; },
     },
@@ -332,6 +374,41 @@
       healthNextRefresh: 'Next auto refresh',
       healthLastError: 'Last error',
       healthNone: 'None',
+      healthStateDrift: 'Needs sync',
+      healthStateSkipped: 'Skipped',
+      healthSummaryProviderDrift: 'Hermes profile provider settings differ from the current Cindy provider; run "Sync provider now".',
+      healthSummaryStatusFailed: 'The status check failed; the last successful result is kept and it will retry with backoff.',
+      healthSyncNow: 'Sync provider now',
+      healthDriftBaseUrl: 'base_url',
+      healthDriftModels: 'model list',
+      healthDriftDefault: 'default model',
+      healthNextRetry: 'Next retry',
+      healthFailures: 'Failures',
+      transferTitle: 'Config export and import (no secrets)',
+      transferHelp: 'Export or import non-secret connection settings (profile, paths, SSH, HTTP address, sync scope and more). API tokens and secrets are never included; imported plaintext HTTP still requires risk confirmation.',
+      exportConfig: 'Export config',
+      exportingConfig: 'Exporting…',
+      exportConfigDone: 'Config exported (no secrets).',
+      exportConfigFailed: 'Could not export config',
+      importPreview: 'Preview import',
+      importPreviewing: 'Reading…',
+      importSelectFile: 'Choose a config file first.',
+      importPreviewTitle: 'Import preview',
+      importPreviewNoChanges: 'The config matches the current settings.',
+      importPreviewChanges: 'These field changes will be applied:',
+      importApply: 'Apply to form (does not save)',
+      importApplied: 'Filled into the form; review and click Save or Save and test.',
+      importPreviewFailed: 'Could not preview the imported config',
+      importReadFailed: 'Could not read the config file.',
+      importTokenRequired: 'Re-enter the API Token after importing an HTTP config.',
+      importWarnings: {
+        'hermes-path-cleared': 'The exported hermes path is not valid on this system and was cleared; detect or enter a path again.',
+        'ssh-identity-cleared': 'The exported SSH identity path is not valid on this system and was cleared.',
+        'hermes-path-unavailable': 'The imported hermes path is not executable on this machine; choose one or leave it empty for auto-detection.',
+        'ssh-identity-unavailable': 'The imported SSH identity file does not exist on this machine; check it or leave it empty.',
+        'profile-config-missing': 'The imported profile does not exist on this machine; create it or choose an existing profile first.',
+        'insecure-http-confirmation-required': 'The imported address uses plaintext HTTP: confirm the risk in the form and enter a token before saving.',
+      },
       modeLabel: 'Run mode',
       modeLocal: 'Local (Hermes on this computer)',
       modeSsh: 'SSH (Hermes on another node)',
@@ -514,6 +591,8 @@
         'network-tls-proxy': 'Network, TLS, proxy or timeout issues were detected; check connectivity, proxy bypass rules and TLS stability.',
         'cindy-provider-unconfigured': 'No Cindy custom provider is configured, so provider sync is skipped; this is normal when Hermes manages its own models.',
         'model-cache-stale': 'The model cache is stale or its last refresh failed; refresh models from maintenance actions.',
+        'provider-drift': 'Hermes profile provider settings differ from the current Cindy provider; click Sync now.',
+        'config-import-fix': 'Check the config file format, version and size, then try importing again.',
         'fix-config': 'Fix the profile name or settings values and save again.',
         'generic-check': 'Resolve the failed checks and run diagnostics again.'
       },
@@ -540,6 +619,9 @@
         'invalid-config': 'The settings are invalid.',
         'worker-failed': 'The plugin background request failed.',
         'hermes-update-in-progress': 'Hermes is updating; wait for it to finish and try again.',
+        'config-file-too-large': 'The config file is too large (limit 64 KB).',
+        'invalid-config-file': 'The config file is invalid or contains unknown fields.',
+        'unsupported-config-version': 'The config file version is not supported.',
       },
       models: function (n) { return n + ' models'; },
     },
@@ -593,6 +675,41 @@
       healthNextRefresh: '次回自動更新',
       healthLastError: '最近のエラー',
       healthNone: 'なし',
+      healthStateDrift: '同期が必要',
+      healthStateSkipped: 'スキップ',
+      healthSummaryProviderDrift: 'Hermes profile のプロバイダー設定が Cindy の現在のプロバイダーと一致しません。「今すぐ同期」をクリックしてください。',
+      healthSummaryStatusFailed: '状態確認に失敗しました。前回の成功情報を保持し、バックオフで自動再試行します。',
+      healthSyncNow: 'プロバイダー設定を今すぐ同期',
+      healthDriftBaseUrl: 'base_url',
+      healthDriftModels: 'モデル一覧',
+      healthDriftDefault: 'デフォルトモデル',
+      healthNextRetry: '次回再試行',
+      healthFailures: '連続失敗',
+      transferTitle: '設定のエクスポート / インポート（秘密情報なし）',
+      transferHelp: '秘密情報を含まない接続設定（profile、パス、SSH、HTTP アドレス、同期範囲など）をエクスポート / インポートします。API Token や秘密鍵は含まれません。平文 HTTP をインポートした場合は改めてリスク確認が必要です。',
+      exportConfig: '設定をエクスポート',
+      exportingConfig: 'エクスポート中…',
+      exportConfigDone: '設定をエクスポートしました（秘密情報なし）。',
+      exportConfigFailed: '設定のエクスポートに失敗しました',
+      importPreview: 'インポートをプレビュー',
+      importPreviewing: '読み込み中…',
+      importSelectFile: '先に設定ファイルを選択してください。',
+      importPreviewTitle: 'インポートプレビュー',
+      importPreviewNoChanges: '設定は現在と同じです。',
+      importPreviewChanges: '以下の項目変更を適用します:',
+      importApply: 'フォームに適用（自動保存しません）',
+      importApplied: 'フォームに反映しました。確認後に「保存」または「保存してテスト」をクリックしてください。',
+      importPreviewFailed: 'インポートプレビューに失敗しました',
+      importReadFailed: '設定ファイルを読み込めませんでした。',
+      importTokenRequired: 'HTTP 設定をインポートした後は API トークンを再入力してください。',
+      importWarnings: {
+        'hermes-path-cleared': 'エクスポートされた hermes パスはこのシステムで有効でないためクリアしました。再検出または入力してください。',
+        'ssh-identity-cleared': 'エクスポートされた SSH 秘密鍵パスはこのシステムで有効でないためクリアしました。',
+        'hermes-path-unavailable': 'インポートした hermes パスはこのマシンで実行できません。選択するか空欄で自動検出してください。',
+        'ssh-identity-unavailable': 'インポートした SSH 秘密鍵ファイルがこのマシンにありません。確認するか空欄にしてください。',
+        'profile-config-missing': 'インポートした profile がこのマシンにありません。作成するか既存の profile を選択してください。',
+        'insecure-http-confirmation-required': 'インポートしたアドレスは平文 HTTP です。保存前にフォームでリスク確認をチェックし Token を入力してください。',
+      },
       modeLabel: '実行モード',
       modeLocal: 'ローカル（このコンピューターの Hermes）',
       modeSsh: 'SSH（別のノード上の Hermes）',
@@ -775,6 +892,8 @@
         'network-tls-proxy': 'ネットワーク、TLS、プロキシ、タイムアウトの問題を検出しました。接続性、プロキシのバイパス設定、TLS の安定性を確認してください。',
         'cindy-provider-unconfigured': 'Cindy のカスタムプロバイダーが未設定のためプロバイダー同期をスキップしました。Hermes 側でモデルを管理している場合は正常です。',
         'model-cache-stale': 'モデルキャッシュが古いか前回の更新に失敗しました。保守操作からモデル一覧を更新してください。',
+        'provider-drift': 'Hermes profile のプロバイダー設定が Cindy の現在のプロバイダーと一致しません。「今すぐ同期」をクリックしてください。',
+        'config-import-fix': '設定ファイルの形式・バージョン・サイズを確認してから再インポートしてください。',
         'fix-config': '設定値の形式を確認して再保存してください。',
         'generic-check': '失敗したチェック項目を修復してから診断を再実行してください。'
       },
@@ -801,6 +920,9 @@
         'invalid-config': '設定が無効です。',
         'worker-failed': 'プラグインのバックグラウンドリクエストに失敗しました。',
         'hermes-update-in-progress': 'Hermes を更新中です。完了してから再試行してください。',
+        'config-file-too-large': '設定ファイルが大きすぎます（上限 64 KB）。',
+        'invalid-config-file': '設定ファイルの形式が無効か、不明な項目が含まれています。',
+        'unsupported-config-version': 'この設定ファイルのバージョンはサポートされていません。',
       },
       models: function (n) { return n + ' 個のモデル'; },
     },
@@ -854,6 +976,41 @@
       healthNextRefresh: '다음 자동 새로고침',
       healthLastError: '최근 오류',
       healthNone: '없음',
+      healthStateDrift: '동기화 필요',
+      healthStateSkipped: '건너뜀',
+      healthSummaryProviderDrift: 'Hermes profile의 공급자 설정이 Cindy의 현재 공급자와 다릅니다. 지금 동기화를 클릭하세요.',
+      healthSummaryStatusFailed: '상태 확인에 실패했습니다. 마지막 성공 정보를 유지하고 백오프로 자동 재시도합니다.',
+      healthSyncNow: '공급자 지금 동기화',
+      healthDriftBaseUrl: 'base_url',
+      healthDriftModels: '모델 목록',
+      healthDriftDefault: '기본 모델',
+      healthNextRetry: '다음 재시도',
+      healthFailures: '연속 실패',
+      transferTitle: '설정 내보내기/가져오기(비밀 정보 없음)',
+      transferHelp: '비밀이 아닌 연결 설정(profile, 경로, SSH, HTTP 주소, 동기화 범위 등)을 내보내거나 가져옵니다. API Token이나 비밀은 포함되지 않으며, 평문 HTTP를 가져온 경우 위험 확인을 다시 해야 합니다.',
+      exportConfig: '설정 내보내기',
+      exportingConfig: '내보내는 중…',
+      exportConfigDone: '설정을 내보냈습니다(비밀 정보 없음).',
+      exportConfigFailed: '설정 내보내기 실패',
+      importPreview: '가져오기 미리보기',
+      importPreviewing: '읽는 중…',
+      importSelectFile: '먼저 설정 파일을 선택하세요.',
+      importPreviewTitle: '가져오기 미리보기',
+      importPreviewNoChanges: '설정이 현재와 동일합니다.',
+      importPreviewChanges: '다음 필드 변경이 적용됩니다:',
+      importApply: '폼에 적용(자동 저장 안 함)',
+      importApplied: '폼에 채웠습니다. 확인 후 저장 또는 저장 및 테스트를 클릭하세요.',
+      importPreviewFailed: '가져오기 미리보기 실패',
+      importReadFailed: '설정 파일을 읽지 못했습니다.',
+      importTokenRequired: 'HTTP 설정을 가져온 후 API Token을 다시 입력하세요.',
+      importWarnings: {
+        'hermes-path-cleared': '내보낸 hermes 경로가 이 시스템에서 유효하지 않아 지웠습니다. 다시 감지하거나 입력하세요.',
+        'ssh-identity-cleared': '내보낸 SSH 개인 키 경로가 이 시스템에서 유효하지 않아 지웠습니다.',
+        'hermes-path-unavailable': '가져온 hermes 경로가 이 컴퓨터에서 실행할 수 없습니다. 선택하거나 비워 두고 자동 감지하세요.',
+        'ssh-identity-unavailable': '가져온 SSH 개인 키 파일이 이 컴퓨터에 없습니다. 확인하거나 비워 두세요.',
+        'profile-config-missing': '가져온 profile이 이 컴퓨터에 없습니다. 먼저 만들거나 기존 profile을 선택하세요.',
+        'insecure-http-confirmation-required': '가져온 주소가 평문 HTTP입니다. 저장 전에 폼에서 위험 확인을 체크하고 Token을 입력하세요.',
+      },
       modeLabel: '실행 모드',
       modeLocal: '로컬(이 컴퓨터의 Hermes)',
       modeSsh: 'SSH(다른 노드의 Hermes)',
@@ -1036,6 +1193,8 @@
         'network-tls-proxy': '네트워크, TLS, 프록시 또는 타임아웃 문제가 감지되었습니다. 연결성, 프록시 우회 규칙, TLS 안정성을 확인하세요.',
         'cindy-provider-unconfigured': 'Cindy 사용자 지정 공급자가 설정되지 않아 공급자 동기화를 건너뛰었습니다. Hermes가 모델을 직접 관리하면 정상입니다.',
         'model-cache-stale': '모델 캐시가 오래되었거나 마지막 새로고침이 실패했습니다. 유지관리 작업에서 모델 목록을 새로고침하세요.',
+        'provider-drift': 'Hermes profile 공급자 설정이 Cindy의 현재 공급자와 다릅니다. 지금 동기화를 클릭하세요.',
+        'config-import-fix': '설정 파일의 형식, 버전, 크기를 확인한 후 다시 가져오세요.',
         'fix-config': '설정 값 형식을 확인한 뒤 다시 저장하세요.',
         'generic-check': '실패한 검사 항목을 수정한 뒤 진단을 다시 실행하세요.'
       },
@@ -1062,6 +1221,9 @@
         'invalid-config': '설정 내용이 올바르지 않습니다.',
         'worker-failed': '플러그인 백그라운드 요청에 실패했습니다.',
         'hermes-update-in-progress': 'Hermes가 업데이트 중입니다. 완료된 후 다시 시도하세요.',
+        'config-file-too-large': '설정 파일이 너무 큽니다(최대 64 KB).',
+        'invalid-config-file': '설정 파일 형식이 잘못되었거나 알 수 없는 필드가 있습니다.',
+        'unsupported-config-version': '지원하지 않는 설정 파일 버전입니다.',
       },
       models: function (n) { return n + '개 모델'; },
     },
@@ -1087,6 +1249,12 @@
     $('health-title').textContent = t.healthTitle;
     $('health-help').textContent = t.healthHelp;
     $('refresh-health-btn').textContent = t.refreshHealth;
+    $('health-sync-btn').textContent = t.healthSyncNow;
+    $('transfer-title').textContent = t.transferTitle;
+    $('transfer-help').textContent = t.transferHelp;
+    $('export-config-btn').textContent = t.exportConfig;
+    $('import-preview-btn').textContent = t.importPreview;
+    $('import-apply-btn').textContent = t.importApply;
     $('mode-label').textContent = t.modeLabel;
     $('mode').options[0].textContent = t.modeLocal;
     $('mode').options[1].textContent = t.modeSsh;
@@ -1899,6 +2067,8 @@
     if (state === 'healthy') return t.healthHealthy;
     if (state === 'degraded') return t.healthDegraded;
     if (state === 'blocked') return t.healthBlocked;
+    if (state === 'drift') return t.healthStateDrift;
+    if (state === 'skipped') return t.healthStateSkipped;
     return t.healthUnknown;
   }
 
@@ -1907,6 +2077,7 @@
     var reason = (health && health.reasonCode) || '';
     if (state === 'healthy') return t.healthSummaryHealthy;
     if (state === 'degraded') {
+      if (reason === 'provider-drift') return t.healthSummaryProviderDrift;
       if (reason === 'sync-failed') return t.healthSummarySyncFailed;
       if (reason === 'model-cache-empty') return t.healthSummaryModelCacheEmpty;
       return t.healthSummaryModelCacheStale;
@@ -1915,6 +2086,7 @@
     if (reason === 'hermes-not-found') return t.healthSummaryHermesMissing;
     if (reason === 'profile-missing') return t.healthSummaryProfileMissing;
     if (reason === 'gateway-stopped') return t.healthSummaryGatewayStopped;
+    if (reason === 'status-failed' || reason === 'timeout' || reason === 'worker-failed') return t.healthSummaryStatusFailed;
     return t.healthSummaryBlocked;
   }
 
@@ -1923,6 +2095,7 @@
     var summary = $('health-summary');
     var comps = $('health-components');
     var times = $('health-times');
+    var syncBtn = $('health-sync-btn');
     if (!badge || !summary) return;
     if (!health || health.ok === false) {
       badge.textContent = t.healthBlocked;
@@ -1931,6 +2104,7 @@
       summary.setAttribute('data-tone', 'error');
       if (comps) { comps.hidden = true; comps.textContent = ''; }
       if (times) { times.textContent = ''; times.hidden = true; }
+      if (syncBtn) syncBtn.hidden = true;
       return;
     }
     var state = health.state || 'unknown';
@@ -1942,6 +2116,8 @@
     summary.textContent = healthSummaryText(health);
     summary.removeAttribute('data-tone');
     var c = health.components || {};
+    var providerSync = c.providerSync || {};
+    if (syncBtn) syncBtn.hidden = !(providerSync.state === 'drift' || health.reasonCode === 'provider-drift');
     var rows = [
       [t.probeCheckHermes, c.hermes],
       [t.profileLabel, c.profile],
@@ -1959,6 +2135,18 @@
         line += ' · ' + t.models(item.modelCount);
       }
       if (rows[i][0] === t.healthProviderSync && item.providerId) line += ' · ' + item.providerId;
+      if (rows[i][0] === t.healthProviderSync && item.state === 'drift' && item.drift) {
+        var kinds = Array.isArray(item.drift.kinds) ? item.drift.kinds : [];
+        var dparts = [];
+        for (var k = 0; k < kinds.length; k++) {
+          if (kinds[k] === 'baseUrl') dparts.push(t.healthDriftBaseUrl);
+          else if (kinds[k] === 'models') {
+            var mm = item.drift.models || {};
+            dparts.push(t.healthDriftModels + ((mm.added || mm.removed) ? (' +' + (mm.added || 0) + '/-' + (mm.removed || 0)) : ''));
+          } else if (kinds[k] === 'defaultModel') dparts.push(t.healthDriftDefault);
+        }
+        if (dparts.length) line += ' · ' + dparts.join(', ');
+      }
       if (rows[i][0] === t.probeCheckHermes && item.errorCode) line += ' · ' + errorText(item.errorCode);
       lines.push(line);
     }
@@ -1970,8 +2158,10 @@
       var parts = [
         t.healthLastSuccess + ': ' + (health.lastSuccessAt ? new Date(health.lastSuccessAt).toLocaleString() : t.healthNone),
         t.healthNextRefresh + ': ' + (health.nextRefreshAt ? new Date(health.nextRefreshAt).toLocaleString() : t.healthNone),
-        t.healthLastError + ': ' + (health.lastError ? errorText(health.lastError) : t.healthNone),
       ];
+      if (health.nextRetryAt) parts.push(t.healthNextRetry + ': ' + new Date(health.nextRetryAt).toLocaleString());
+      if (health.failureCount) parts.push(t.healthFailures + ': ' + health.failureCount);
+      parts.push(t.healthLastError + ': ' + (health.lastError ? errorText(health.lastError) : t.healthNone));
       times.textContent = parts.join(' · ');
       times.hidden = false;
     }
@@ -2019,6 +2209,7 @@
         setMessage(res.sync.ok ? t.syncNowDone : t.syncNowFailed, res.sync.ok ? 'success' : 'error');
         loadSyncHistory();
         loadBackups();
+        loadConnectionHealth(false);
       } else {
         setMessage(t.syncNowFailed + (res.error ? ': ' + errorText(res.error) : ''), 'error');
       }
@@ -2092,8 +2283,14 @@
     btn.disabled = false;
   });
 
-  $('mode').addEventListener('change', updateModeFields);
-  $('base-url').addEventListener('input', updateInsecureWarning);
+  $('mode').addEventListener('change', function () {
+    importRequiresToken = false;
+    updateModeFields();
+  });
+  $('base-url').addEventListener('input', function () {
+    importRequiresToken = false;
+    updateInsecureWarning();
+  });
   $('profile').addEventListener('change', function () {
     loadProviders($('cindy-provider').value || '', $('profile').value.trim());
   });
@@ -2119,6 +2316,7 @@
       setMessage(errMsg, 'error');
       return { ok: false, message: errMsg };
     }
+    importRequiresToken = false;
     fillForm(res.config || cfg);
     hidePreview();
     showSync(res.sync || (res.publish && res.publish.sync));
@@ -2140,8 +2338,8 @@
       setMessage(t.insecureRequired, 'error');
       return false;
     }
-    if (cfg.mode === 'http' && !tokenInput && !tokenSaved) {
-      setMessage(t.tokenRequired, 'error');
+    if (cfg.mode === 'http' && !tokenInput && (importRequiresToken || !tokenSaved)) {
+      setMessage(importRequiresToken ? t.importTokenRequired : t.tokenRequired, 'error');
       return false;
     }
     return true;
@@ -2253,6 +2451,7 @@
   $('maint-preview-sync-btn').addEventListener('click', function () { $('sync-preview-btn').click(); });
   $('maint-backups-btn').addEventListener('click', function () { $('load-backups-btn').click(); });
   $('refresh-health-btn').addEventListener('click', function () { loadConnectionHealth(true); });
+  $('health-sync-btn').addEventListener('click', function () { $('sync-now-btn').click(); });
 
   $('refresh').addEventListener('click', async function () {
     var btn = $('refresh');
@@ -2373,6 +2572,132 @@
     } catch (e) {
       setMessage(t.reportSaveFailed, 'error');
     }
+  });
+
+  function importValueText(value) {
+    if (value === '' || value === null || value === undefined) return '—';
+    if (typeof value === 'boolean') return value ? 'true' : 'false';
+    return String(value);
+  }
+
+  function renderImportPreview(preview) {
+    var el = $('import-preview');
+    if (!el) return;
+    el.hidden = false;
+    if (!preview || preview.ok === false) {
+      el.setAttribute('data-tone', 'error');
+      var err = t.importPreviewFailed + (preview && preview.error ? ': ' + errorText(preview.error) : '');
+      var se = preview && preview.structuredError;
+      if (se && se.suggestion && t.suggestions && t.suggestions[se.suggestion]) {
+        err += '\n- ' + t.suggestions[se.suggestion];
+      }
+      el.textContent = err;
+      return;
+    }
+    var lines = [t.importPreviewTitle];
+    var changes = Array.isArray(preview.changed) ? preview.changed : [];
+    if (!changes.length) {
+      lines.push(t.importPreviewNoChanges);
+    } else {
+      lines.push(t.importPreviewChanges);
+      for (var i = 0; i < changes.length; i++) {
+        var c = changes[i] || {};
+        lines.push('  ' + (c.key || '') + ': ' + importValueText(c.from) + ' -> ' + importValueText(c.to));
+      }
+    }
+    var warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+    for (var w = 0; w < warnings.length; w++) {
+      var code = warnings[w];
+      var text = (t.importWarnings && t.importWarnings[code]) || code;
+      lines.push('- ' + text);
+    }
+    el.setAttribute('data-tone', 'success');
+    el.textContent = lines.join('\n');
+  }
+
+  function readImportFile(file) {
+    if (file && typeof file.text === 'function') return file.text();
+    return new Promise(function (resolve, reject) {
+      if (typeof FileReader === 'undefined') { reject(new Error('read-failed')); return; }
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('read-failed')); };
+      reader.readAsText(file);
+    });
+  }
+
+  $('export-config-btn').addEventListener('click', async function () {
+    var btn = $('export-config-btn');
+    btn.disabled = true;
+    btn.textContent = t.exportingConfig;
+    try {
+      var res = await request('export-config', { config: collectForm() }, 15000);
+      if (res.ok && res.result && res.result.ok && typeof res.result.text === 'string') {
+        var blob = new Blob([res.result.text], { type: 'application/json;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = res.result.filename || 'hermes-harness-config.json';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        setMessage(t.exportConfigDone, 'success');
+      } else {
+        var err = (res.result && res.result.error) || res.error || 'worker-failed';
+        setMessage(t.exportConfigFailed + ': ' + errorText(err), 'error');
+      }
+    } catch (e) {
+      setMessage(t.exportConfigFailed, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.exportConfig;
+    }
+  });
+
+  $('import-preview-btn').addEventListener('click', async function () {
+    var btn = $('import-preview-btn');
+    var input = $('import-config-file');
+    var file = input && input.files && input.files[0];
+    if (!file) {
+      setMessage(t.importSelectFile, 'error');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = t.importPreviewing;
+    try {
+      var text = await readImportFile(file);
+      var res = await request('preview-import-config', { text: text }, 15000);
+      if (res.ok && res.result && res.result.ok) {
+        lastImportPreview = res.result;
+        renderImportPreview(res.result);
+        $('import-apply-btn').hidden = false;
+      } else {
+        lastImportPreview = null;
+        $('import-apply-btn').hidden = true;
+        var result = res.result || { ok: false, error: res.error || 'invalid-config-file' };
+        if (res.ok && res.result && !res.result.ok) result = res.result;
+        renderImportPreview(result);
+      }
+    } catch (e) {
+      lastImportPreview = null;
+      $('import-apply-btn').hidden = true;
+      setMessage(t.importReadFailed, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.importPreview;
+    }
+  });
+
+  $('import-apply-btn').addEventListener('click', function () {
+    if (!lastImportPreview || !lastImportPreview.config) return;
+    fillForm(lastImportPreview.config);
+    importRequiresToken = lastImportPreview.config.mode === 'http';
+    if (importRequiresToken) $('api-token').value = '';
+    updateModeFields();
+    setMessage(t.importApplied, 'success');
+    $('import-apply-btn').hidden = true;
   });
 
   $('probe-btn').addEventListener('click', async function () {

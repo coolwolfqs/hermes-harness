@@ -134,7 +134,7 @@ function syncBridge(force) {
   return run;
 }
 
-function publishHarness(force) {
+function publishHarness(force, prefetchedStatus) {
   if (publishInFlight) {
     if (force && !publishQueuedForce) {
       const first = publishInFlight;
@@ -145,7 +145,7 @@ function publishHarness(force) {
     }
     return publishQueuedForce || publishInFlight;
   }
-  const run = doPublish(force).finally(() => {
+  const run = doPublish(force, prefetchedStatus).finally(() => {
     if (publishInFlight === run) publishInFlight = null;
   });
   publishInFlight = run;
@@ -169,13 +169,13 @@ function decoratePublishedModels(models, st) {
   });
 }
 
-async function doPublish(force) {
+async function doPublish(force, prefetchedStatus) {
   if (!force && Date.now() - lastPublish < 10 * 60 * 1000) return { skipped: true };
   lastPublish = Date.now();
   const providerSync = await syncProviderFromCindy(false);
   await syncBridge(false);
   const entry = { id: 'hermes' };
-  const status = await cindy.node.request({ method: 'status', params: {} });
+  const status = prefetchedStatus || await cindy.node.request({ method: 'status', params: {} });
   const st = status.ok ? status.result : { ok: false, error: status.message };
   if (!st || !st.ok) {
     Object.assign(entry, { available: false, reason: 'hermes-unavailable', message: String((st && st.error) || 'hermes check failed').slice(0, 200) });
@@ -214,6 +214,53 @@ function syncDelayMs() {
   return Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, Math.min(syncState.failureCount, 5)));
 }
 
+function summarizeHealthForTool(health) {
+  if (!health || typeof health !== 'object') return null;
+  const out = {
+    state: health.state || 'unknown',
+    reasonCode: health.reasonCode || '',
+    mode: health.mode || '',
+    hostLabel: health.hostLabel || '',
+    targetLabel: health.targetLabel || '',
+    generatedAt: health.generatedAt || '',
+    failureCount: Number.isInteger(health.failureCount) ? health.failureCount : 0,
+    lastAttemptAt: typeof health.lastAttemptAt === 'number' ? health.lastAttemptAt : null,
+    lastSuccessAt: typeof health.lastSuccessAt === 'number' ? health.lastSuccessAt : null,
+    nextRefreshAt: typeof health.nextRefreshAt === 'number' ? health.nextRefreshAt : null,
+    nextRetryAt: typeof health.nextRetryAt === 'number' ? health.nextRetryAt : null,
+    lastError: health.lastError || null,
+    components: {},
+  };
+  const c = health.components && typeof health.components === 'object' ? health.components : {};
+  const pick = (source, keys) => {
+    const result = {};
+    for (const key of keys) {
+      if (source && source[key] !== undefined && source[key] !== null) result[key] = source[key];
+    }
+    return result;
+  };
+  if (c.hermes) out.components.hermes = pick(c.hermes, ['state', 'found', 'source', 'error', 'errorCode', 'failureCount', 'lastSuccessAt', 'nextRetryAt']);
+  if (c.profile) out.components.profile = pick(c.profile, ['state', 'exists', 'profile']);
+  if (c.gateway) out.components.gateway = pick(c.gateway, ['state', 'probeState', 'probed', 'ms', 'detail', 'error']);
+  if (c.modelCache) out.components.modelCache = pick(c.modelCache, ['state', 'source', 'hasCache', 'fresh', 'stale', 'modelCount', 'lastSuccessAt', 'nextRefreshAt', 'lastError', 'refreshing']);
+  if (c.providerSync) {
+    const ps = pick(c.providerSync, ['state', 'checked', 'providerId', 'scope', 'auto', 'autoSource', 'hermesProvider', 'reason', 'error']);
+    if (c.providerSync.drift && typeof c.providerSync.drift === 'object') {
+      const d = c.providerSync.drift;
+      ps.drift = pick(d, ['changed', 'kinds', 'baseUrlChanged', 'models', 'defaultModelChanged']);
+    }
+    if (c.providerSync.lastSync && typeof c.providerSync.lastSync === 'object') {
+      ps.lastSync = pick(c.providerSync.lastSync, ['ok', 'at', 'providerId', 'scope', 'error', 'changed']);
+    }
+    out.components.providerSync = ps;
+  }
+  if (c.updateLock) out.components.updateLock = pick(c.updateLock, ['state', 'active', 'pid', 'source']);
+  if (health.lastSuccess && typeof health.lastSuccess === 'object') {
+    out.lastSuccess = pick(health.lastSuccess, ['at', 'version', 'target', 'timings']);
+  }
+  return out;
+}
+
 function scheduleNextSync(delayOverride) {
   if (lifecycleStopped || typeof window === 'undefined' || typeof setTimeout !== 'function') return;
   if (!cindy || !cindy.node) return;
@@ -248,9 +295,17 @@ cindy.onHostMessage(async function (msg) {
   await syncBridge(true);
   const r = await cindy.node.request({ method: 'status', params: {} });
   let publish;
-  try { publish = await publishHarness(true); } catch (e) { publish = { error: 'worker-failed', message: safeMessage(e) }; }
+  try { publish = await publishHarness(true, r || null); } catch (e) { publish = { error: 'worker-failed', message: safeMessage(e) }; }
+  let health = null;
+  try {
+    const h = await cindy.node.request({ method: 'connectionHealth', params: { light: true }, timeoutMs: 15000 });
+    if (h && h.ok && h.result) health = h.result;
+  } catch { /* health summary is optional for the tool result */ }
+  const toolResult = Object.assign({}, r.result, { publish, sync: providerSync });
+  const healthSummary = summarizeHealthForTool(health);
+  if (healthSummary) toolResult.health = healthSummary;
   await cindy.send(r.ok
-    ? { type: 'tool-result', callId: msg.callId, ok: true, result: Object.assign({}, r.result, { publish, sync: providerSync }) }
+    ? { type: 'tool-result', callId: msg.callId, ok: true, result: toolResult }
     : { type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'NODE_REQUEST_FAILED', message: r.message });
 });
 
@@ -420,6 +475,26 @@ if (channel) {
           : { type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'export-config') {
+        const params = {};
+        if (msg.config && typeof msg.config === 'object') params.config = msg.config;
+        const r = await cindy.node.request({ method: 'exportConfig', params, timeoutMs: 15000 });
+        channel.postMessage(r.ok
+          ? { type: 'export-config-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'export-config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'preview-import-config') {
+        const r = await cindy.node.request({
+          method: 'previewImportConfig',
+          params: { text: typeof msg.text === 'string' ? msg.text : '' },
+          timeoutMs: 15000,
+        });
+        channel.postMessage(r.ok
+          ? { type: 'preview-import-config-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'preview-import-config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'status-refresh') {
         let status = null;
         try {
@@ -468,6 +543,10 @@ if (channel) {
         channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'restore-backup') {
         channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'export-config') {
+        channel.postMessage({ type: 'export-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'preview-import-config') {
+        channel.postMessage({ type: 'preview-import-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       }
     }
   };

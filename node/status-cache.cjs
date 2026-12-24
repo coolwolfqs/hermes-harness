@@ -7,19 +7,26 @@
  * block for a long time while Hermes is updating. This cache stores only the
  * redacted status payload under a config-fingerprint key; credentials are
  * never written to disk (HTTP tokens contribute only a one-way digest).
+ *
+ * Records keep the latest attempt plus the last successful snapshot. Repeated
+ * failures use bounded exponential backoff while preserving the previous
+ * success timestamp/result for health and diagnostics.
  */
 
 const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
 const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 const { redactSensitiveText } = require('./diagnostics-report.cjs');
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+const LEGACY_VERSION = 1;
 const MAX_RECORDS = 32;
+const MAX_CACHE_BYTES = 512 * 1024;
+const MAX_FAILURE_COUNT = 100;
 const TTL = Object.freeze({
   successMs: 5 * 60 * 1000,
   failureMs: 30 * 1000,
+  failureMaxMs: 5 * 60 * 1000,
   updateLockMs: 15 * 1000,
 });
 
@@ -95,11 +102,39 @@ function sanitizeResult(result) {
   return out;
 }
 
-function ttlFor(result) {
+function normalizeFailureCount(value, result) {
+  if (Number.isInteger(value) && value >= 0 && value <= MAX_FAILURE_COUNT) return value;
+  return result && result.ok === true ? 0 : 1;
+}
+
+function ttlFor(result, failureCount) {
   if (!result || result.ok !== true) {
-    return result && result.errorCode === 'hermes-update-in-progress' ? TTL.updateLockMs : TTL.failureMs;
+    if (result && result.errorCode === 'hermes-update-in-progress') return TTL.updateLockMs;
+    const count = Number.isInteger(failureCount) && failureCount > 0 ? Math.min(failureCount, MAX_FAILURE_COUNT) : 1;
+    const factor = Math.pow(2, Math.min(count - 1, 16));
+    return Math.min(TTL.failureMs * factor, TTL.failureMaxMs);
   }
   return TTL.successMs;
+}
+
+function normalizeRecord(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!validTime(raw.storedAt) || !raw.result || typeof raw.result !== 'object') return null;
+  const result = sanitizeResult(raw.result);
+  if (typeof result.ok !== 'boolean') return null;
+  const failureCount = normalizeFailureCount(raw.failureCount, result);
+  let lastSuccessAt = validTime(raw.lastSuccessAt) ? raw.lastSuccessAt : null;
+  let lastSuccessResult = raw.lastSuccessResult && typeof raw.lastSuccessResult === 'object'
+    ? sanitizeResult(raw.lastSuccessResult) : null;
+  if (!lastSuccessResult || lastSuccessResult.ok !== true) {
+    lastSuccessResult = result.ok === true ? result : null;
+    lastSuccessAt = result.ok === true ? raw.storedAt : null;
+  }
+  if (!lastSuccessAt || !lastSuccessResult) {
+    lastSuccessAt = null;
+    lastSuccessResult = null;
+  }
+  return { storedAt: raw.storedAt, result, failureCount, lastSuccessAt, lastSuccessResult };
 }
 
 function emptyCache() {
@@ -108,20 +143,25 @@ function emptyCache() {
 
 function readCache(file) {
   try {
+    if (!file) return emptyCache();
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > MAX_CACHE_BYTES) return emptyCache();
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== CACHE_VERSION
+    if (!parsed || typeof parsed !== 'object'
+      || (parsed.version !== CACHE_VERSION && parsed.version !== LEGACY_VERSION)
       || !parsed.records || typeof parsed.records !== 'object' || Array.isArray(parsed.records)) {
       return emptyCache();
     }
     const records = {};
     for (const [key, record] of Object.entries(parsed.records)) {
-      if (!/^[a-f0-9]{32}$/.test(key) || !record || typeof record !== 'object') continue;
-      if (!validTime(record.storedAt) || !record.result || typeof record.result !== 'object') continue;
-      const result = sanitizeResult(record.result);
-      if (typeof result.ok !== 'boolean') continue;
-      records[key] = { storedAt: record.storedAt, result };
+      if (!/^[a-f0-9]{32}$/.test(key)) continue;
+      const normalized = normalizeRecord(record);
+      if (normalized) records[key] = normalized;
     }
-    return { version: CACHE_VERSION, records };
+    const entries = Object.entries(records)
+      .sort((a, b) => (Number(b[1].storedAt) || 0) - (Number(a[1].storedAt) || 0))
+      .slice(0, MAX_RECORDS);
+    return { version: CACHE_VERSION, records: Object.fromEntries(entries) };
   } catch {
     return emptyCache();
   }
@@ -144,15 +184,25 @@ function get(key, options) {
   const opts = options || {};
   const now = typeof opts.now === 'number' ? opts.now : Date.now();
   const record = readCache(opts.file).records[key] || null;
-  if (!record) return { record: null, fresh: false, ttlMs: 0, ageMs: 0, expiresAt: 0 };
-  const ttlMs = ttlFor(record.result);
+  if (!record) {
+    return {
+      record: null, fresh: false, ttlMs: 0, ageMs: 0, expiresAt: 0,
+      nextRetryAt: 0, failureCount: 0, lastSuccessAt: null, lastSuccessResult: null,
+    };
+  }
+  const ttlMs = ttlFor(record.result, record.failureCount);
   const ageMs = Math.max(0, now - record.storedAt);
+  const expiresAt = record.storedAt + ttlMs;
   return {
     record,
     fresh: ageMs < ttlMs,
     ttlMs,
     ageMs,
-    expiresAt: record.storedAt + ttlMs,
+    expiresAt,
+    nextRetryAt: record.result.ok === true ? 0 : expiresAt,
+    failureCount: record.failureCount,
+    lastSuccessAt: record.lastSuccessAt,
+    lastSuccessResult: record.lastSuccessResult,
   };
 }
 
@@ -160,16 +210,46 @@ function set(key, result, options) {
   const opts = options || {};
   const now = typeof opts.now === 'number' ? opts.now : Date.now();
   const file = opts.file;
-  const entry = { storedAt: now, result: sanitizeResult(result) };
+  const clean = sanitizeResult(result);
   const cache = readCache(file);
-  cache.records[key] = entry;
+  const existing = cache.records[key] || null;
+  const success = clean.ok === true;
+  const next = {
+    storedAt: now,
+    result: clean,
+    failureCount: 0,
+    lastSuccessAt: null,
+    lastSuccessResult: null,
+  };
+  if (success) {
+    next.lastSuccessAt = now;
+    next.lastSuccessResult = clean;
+  } else {
+    const prevCount = existing && Number.isInteger(existing.failureCount) ? existing.failureCount : 0;
+    next.failureCount = Math.min(prevCount + 1, MAX_FAILURE_COUNT);
+    if (existing && existing.lastSuccessAt && existing.lastSuccessResult) {
+      next.lastSuccessAt = existing.lastSuccessAt;
+      next.lastSuccessResult = existing.lastSuccessResult;
+    } else if (existing && existing.result && existing.result.ok === true) {
+      next.lastSuccessAt = existing.storedAt;
+      next.lastSuccessResult = existing.result;
+    }
+  }
+  cache.records[key] = next;
   writeCache(cache, file);
-  return { record: entry, ttlMs: ttlFor(entry.result), expiresAt: now + ttlFor(entry.result) };
+  const ttlMs = ttlFor(next.result, next.failureCount);
+  return {
+    record: next,
+    ttlMs,
+    expiresAt: now + ttlMs,
+    nextRetryAt: success ? 0 : now + ttlMs,
+  };
 }
 
 module.exports = {
   CACHE_VERSION,
   MAX_RECORDS,
+  MAX_CACHE_BYTES,
   TTL,
   tokenDigest,
   keyFor,

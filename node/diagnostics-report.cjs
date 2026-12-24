@@ -63,6 +63,17 @@ function buildDiagnosticsReport(cfg, result) {
     const lock = result.updateLock;
     lines.push('updateLock: active' + (lock.pid ? ' (pid=' + lock.pid + ')' : '') + (lock.source ? ' source=' + lock.source : ''));
   }
+  if (result.statusCache && typeof result.statusCache === 'object') {
+    const sc = result.statusCache;
+    const scParts = [];
+    if (typeof sc.ok === 'boolean') scParts.push('ok=' + sc.ok);
+    if (typeof sc.failureCount === 'number') scParts.push('failures=' + sc.failureCount);
+    if (sc.lastAttemptAt) scParts.push('lastAttemptAt=' + sc.lastAttemptAt);
+    if (sc.lastSuccessAt) scParts.push('lastSuccessAt=' + sc.lastSuccessAt);
+    if (sc.nextRetryAt) scParts.push('nextRetryAt=' + sc.nextRetryAt);
+    if (sc.errorCode) scParts.push('errorCode=' + sc.errorCode);
+    if (scParts.length) lines.push('statusCache: ' + scParts.join(' '));
+  }
   if (result.modelCache && typeof result.modelCache === 'object') {
     const mc = result.modelCache;
     const mcParts = [];
@@ -171,11 +182,17 @@ function buildSuggestions(result) {
     && (result.modelCache.lastError || result.modelCache.stale)) {
     add('model-cache-stale', '', 'The model cache is stale or its last refresh failed; refresh models from the maintenance actions.', 'warning');
   }
+  if (result && result.providerDrift && Array.isArray(result.providerDrift.kinds) && result.providerDrift.kinds.length) {
+    add('provider-drift', 'sync', 'Hermes profile provider settings differ from the current Cindy provider; run Sync now to reconcile.', 'warning');
+  }
   if (result && result.ok === false && result.error && !out.length) {
     const code = String(result.error);
     if (code === 'hermes-update-in-progress') add('hermes-update', '', 'A Hermes update is in progress; wait for it to finish, then check the connection again.', 'warning');
     else if (result.mode === 'ssh' && /sshHost|invalid-ssh/i.test(code)) add('ssh-target', '', 'Check the SSH target format, host reachability and login permission.', 'error');
     else if (/profile/i.test(code)) add('fix-config', '', 'Fix the profile name or settings values and save again.', 'error');
+    else if (['config-file-too-large', 'invalid-config-file', 'unsupported-config-version'].includes(code)) {
+      add('config-import-fix', '', 'Check the config file format, version and size, then try importing again.', 'error');
+    }
     else add('generic-check', '', 'Resolve the failed checks and run diagnostics again.', 'warning');
   }
   return out;

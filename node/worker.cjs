@@ -19,6 +19,7 @@ const { redactSensitiveText, sanitizeCheck, buildSuggestions, buildDiagnosticsRe
 const diagnosticsHistory = require('./diagnostics-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const statusCache = require('./status-cache.cjs');
+const configTransfer = require('./config-transfer.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
 const { errorResult, safeErrorMessage, createOperationId, toStructuredError } = require('./error-codes.cjs');
@@ -475,8 +476,28 @@ function statusCacheKey(cfg, request) {
   return statusCache.keyFor(cfg, token ? statusCache.tokenDigest(token) : '');
 }
 
-function statusEnvelope(result, meta) {
-  return Object.assign({}, result, { cache: meta });
+function statusLastSuccess(entry) {
+  if (!entry || !entry.lastSuccessAt || !entry.lastSuccessResult) return null;
+  const r = entry.lastSuccessResult;
+  return {
+    at: entry.lastSuccessAt,
+    version: r.version || '',
+    output: r.output || '',
+    target: r.target || '',
+    timings: r.timings || null,
+  };
+}
+
+function statusEnvelope(entry, meta) {
+  const result = entry && entry.result ? entry.result : {};
+  return Object.assign({}, result, {
+    cache: meta,
+    failureCount: entry && Number.isInteger(entry.failureCount) ? entry.failureCount : 0,
+    lastAttemptAt: meta && typeof meta.storedAt === 'number' ? meta.storedAt : null,
+    lastSuccessAt: entry && entry.lastSuccessAt ? entry.lastSuccessAt : null,
+    nextRetryAt: meta && meta.nextRetryAt ? meta.nextRetryAt : null,
+    lastSuccess: statusLastSuccess(entry),
+  });
 }
 
 async function runLiveStatus(cfg, request, key) {
@@ -495,13 +516,15 @@ async function runLiveStatus(cfg, request, key) {
     if (!result.timings) result.timings = { totalMs: Date.now() - started };
     const clean = statusCache.sanitizeResult(result);
     const storedAt = Date.now();
-    statusMemoryCache.set(key, { storedAt, result: clean });
+    const saved = statusCache.set(key, clean, { file: statusCacheFile(), now: storedAt });
+    const entry = saved.record;
+    if (statusMemoryCache.has(key)) statusMemoryCache.delete(key);
+    statusMemoryCache.set(key, entry);
     if (statusMemoryCache.size > 64) {
       const oldestKey = statusMemoryCache.keys().next().value;
       if (oldestKey !== undefined) statusMemoryCache.delete(oldestKey);
     }
-    statusCache.set(key, clean, { file: statusCacheFile(), now: storedAt });
-    return clean;
+    return entry;
   })().finally(() => { statusInFlight.delete(key); });
   statusInFlight.set(key, task);
   return task;
@@ -521,7 +544,7 @@ async function getStatusWithCache(cfg, request, params) {
     }
   }
   if (!force && entry) {
-    const ttlMs = statusCache.ttlFor(entry.result);
+    const ttlMs = statusCache.ttlFor(entry.result, entry.failureCount);
     const ageMs = Math.max(0, now - entry.storedAt);
     const fresh = ageMs < ttlMs;
     const meta = {
@@ -533,30 +556,57 @@ async function getStatusWithCache(cfg, request, params) {
       refreshing: statusInFlight.has(key),
       storedAt: entry.storedAt,
       nextRefreshAt: entry.storedAt + ttlMs,
+      nextRetryAt: entry.result && entry.result.ok === true ? null : entry.storedAt + ttlMs,
     };
-    if (fresh) return statusEnvelope(entry.result, meta);
+    if (fresh) return statusEnvelope(entry, meta);
     if (entry.result && entry.result.ok === true) {
       if (!statusInFlight.has(key)) {
         runLiveStatus(cfg, request, key).catch(() => {});
         meta.refreshing = true;
       }
-      return statusEnvelope(entry.result, meta);
+      return statusEnvelope(entry, meta);
     }
   }
   const started = Date.now();
-  const live = await runLiveStatus(cfg, request, key);
-  const ttlMs = statusCache.ttlFor(live);
-  return statusEnvelope(live, {
+  const liveEntry = await runLiveStatus(cfg, request, key);
+  const finished = Date.now();
+  const ttlMs = statusCache.ttlFor(liveEntry.result, liveEntry.failureCount);
+  return statusEnvelope(liveEntry, {
     hit: false,
     source: 'live',
     ageMs: 0,
     ttlMs,
     stale: false,
     refreshing: false,
-    storedAt: Date.now(),
-    nextRefreshAt: Date.now() + ttlMs,
-    totalMs: Date.now() - started,
+    storedAt: liveEntry.storedAt,
+    nextRefreshAt: liveEntry.storedAt + ttlMs,
+    nextRetryAt: liveEntry.result && liveEntry.result.ok === true ? null : liveEntry.storedAt + ttlMs,
+    totalMs: finished - started,
   });
+}
+
+function statusCacheSnapshot(cfg, request) {
+  try {
+    const key = statusCacheKey(cfg, request);
+    let entry = statusMemoryCache.get(key) || null;
+    if (!entry) {
+      const disk = statusCache.get(key, { file: statusCacheFile(), now: Date.now() });
+      if (disk.record) entry = disk.record;
+    }
+    if (!entry) return null;
+    const ttlMs = statusCache.ttlFor(entry.result, entry.failureCount);
+    return {
+      ok: !!(entry.result && entry.result.ok === true),
+      lastAttemptAt: entry.storedAt,
+      lastSuccessAt: entry.lastSuccessAt || null,
+      failureCount: entry.failureCount || 0,
+      ttlMs,
+      nextRetryAt: entry.result && entry.result.ok === true ? null : entry.storedAt + ttlMs,
+      errorCode: (entry.result && entry.result.errorCode) || null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function httpModelToken(request) {
@@ -816,6 +866,22 @@ async function setConfig(input) {
   writeConfig(next);
   scheduleModelRefresh(next);
   return { ok: true, config: next };
+}
+
+function exportConnectionConfig(params) {
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+  return configTransfer.exportConfig(resolved.cfg);
+}
+
+function previewImportedConfig(params) {
+  const text = params && typeof params.text === 'string' ? params.text : '';
+  const res = configTransfer.previewImport(text, { currentConfig: readConfig() });
+  if (!res.ok) {
+    res.structuredError = toStructuredError(res.error, res.error);
+    res.suggestions = buildSuggestions({ ok: false, error: res.error, mode: '' });
+  }
+  return res;
 }
 
 function profileConfigPath(profile) {
@@ -1778,6 +1844,94 @@ async function probeLocalGateway(foundPath, cfg, force) {
   return value;
 }
 
+function summarizeDriftChanges(changes) {
+  const kinds = [];
+  const addKind = (kind) => { if (!kinds.includes(kind)) kinds.push(kind); };
+  let baseUrlChanged = false;
+  let defaultModelChanged = false;
+  let models = null;
+  for (const change of Array.isArray(changes) ? changes : []) {
+    if (!change) continue;
+    if (change.kind === 'baseUrl') {
+      baseUrlChanged = true;
+      addKind('baseUrl');
+    } else if (change.kind === 'models') {
+      addKind('models');
+      const prev = models || { added: 0, removed: 0 };
+      models = {
+        added: prev.added + (Array.isArray(change.added) ? change.added.length : 0),
+        removed: prev.removed + (Array.isArray(change.removed) ? change.removed.length : 0),
+      };
+    } else if (change.kind === 'defaultModel' || change.kind === 'providerModel') {
+      defaultModelChanged = true;
+      addKind('defaultModel');
+    }
+  }
+  return { changed: kinds.length > 0, kinds, baseUrlChanged, models, defaultModelChanged };
+}
+
+function detectProviderDrift(cfg) {
+  if (!cfg || cfg.mode !== 'local') {
+    return { state: 'unknown', checked: false, reason: 'mode-unsupported' };
+  }
+  const resolved = resolveEffectiveProvider(undefined, cfg);
+  if (resolved && resolved.ok === true && resolved.skipped === true) {
+    return {
+      state: 'skipped', checked: true, reason: resolved.reason || 'no-provider-configured',
+      providerId: '', auto: true, autoSource: 'none', hermesProvider: resolved.hermesProvider || '',
+    };
+  }
+  if (!resolved || resolved.ok !== true) {
+    const error = (resolved && resolved.error) || 'provider-not-found';
+    const unavailable = error === 'cindy-db-not-found' || error === 'cindy-schema-unsupported';
+    return {
+      state: unavailable ? 'unknown' : 'degraded', checked: true, providerId: (resolved && resolved.providerId) || '',
+      error,
+      auto: true, autoSource: (resolved && resolved.autoSource) || '',
+    };
+  }
+  const providerId = resolved.providerId;
+  const scope = parseSyncScope(cfg.syncScope || 'url');
+  if (!scope) {
+    return {
+      state: 'degraded', checked: true, providerId, error: 'invalid-syncScope',
+      auto: resolved.auto, autoSource: resolved.autoSource, hermesProvider: resolved.hermesProvider,
+    };
+  }
+  const base = {
+    checked: true, providerId, scope,
+    auto: resolved.auto, autoSource: resolved.autoSource, hermesProvider: resolved.hermesProvider,
+  };
+  const lookup = readCindyProviderBaseUrl(providerId);
+  if (!lookup || lookup.ok !== true) {
+    const error = (lookup && lookup.error) || 'cindy-provider-read-failed';
+    const unavailable = error === 'cindy-db-not-found' || error === 'cindy-schema-unsupported';
+    return Object.assign({}, base, {
+      state: unavailable ? 'unknown' : 'degraded', error,
+    });
+  }
+  if (!lookup.baseUrl) return Object.assign({}, base, { state: 'degraded', error: 'provider-not-found' });
+  const file = readProfileConfig(cfg);
+  if (!file || file.ok !== true) {
+    return Object.assign({}, base, { state: 'unknown', error: (file && file.error) || 'config-not-found' });
+  }
+  let plan;
+  try {
+    plan = buildSyncPlan(cfg, providerId, scope, lookup, file);
+  } catch (e) {
+    return Object.assign({}, base, { state: 'degraded', error: safeErrorMessage(e, 120) });
+  }
+  const drift = summarizeDriftChanges(plan.changes);
+  return Object.assign({}, base, { state: drift.changed ? 'drift' : 'healthy' },
+    drift.changed ? { drift } : {});
+}
+
+function cachedLocalGateway(foundPath, cfg) {
+  const key = [foundPath, cfg.profile || 'default'].join('\n');
+  const cached = gatewayProbeCache.get(key);
+  return cached ? cached.value : null;
+}
+
 async function connectionHealth(params, request) {
   const resolved = diagnosticConfig(params);
   if (!resolved.ok) {
@@ -1787,13 +1941,15 @@ async function connectionHealth(params, request) {
     };
   }
   const cfg = resolved.cfg;
+  const light = !!(params && params.light === true);
   const force = !!(params && params.refresh === true);
-  const status = await getStatusWithCache(cfg, request, { refresh: force });
+  const status = await getStatusWithCache(cfg, request, { refresh: force && !light });
   const statusOk = status && status.ok === true;
   const modelStatus = Object.assign(modelCache.statusFor(cfg), {
     refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
   });
   const latestSync = latestSyncSummary();
+  const drift = detectProviderDrift(cfg);
   const localFound = cfg.mode === 'local' ? findHermes(cfg) : null;
   const profilePath = cfg.mode === 'local' ? profileConfigPath(cfg.profile || 'default') : '';
   let profileExists = null;
@@ -1806,7 +1962,12 @@ async function connectionHealth(params, request) {
   if (cfg.mode === 'http') {
     gateway = { state: statusOk ? 'running' : 'unknown', probed: statusOk, detail: statusOk ? 'HTTP API reachable' : '' };
   } else if (cfg.mode === 'local' && localFound && localFound.path && statusOk && !activeLock) {
-    gateway = await probeLocalGateway(localFound.path, cfg, force);
+    if (light) {
+      const cached = cachedLocalGateway(localFound.path, cfg);
+      gateway = cached ? Object.assign({}, cached) : { state: 'unknown', probed: false, detail: 'not probed' };
+    } else {
+      gateway = await probeLocalGateway(localFound.path, cfg, force);
+    }
   } else {
     gateway = { state: 'unknown', probed: false, detail: activeLock ? 'update in progress' : 'not probed' };
   }
@@ -1819,8 +1980,24 @@ async function connectionHealth(params, request) {
   const gatewayState = gateway.state === 'running' ? 'healthy' : (gateway.state === 'stopped' ? 'blocked' : (gateway.state === 'unknown' ? 'unknown' : 'degraded'));
   const cacheState = modelStatus.fresh ? 'healthy'
     : (modelStatus.hasCache ? 'degraded' : (modelStatus.lastError ? 'blocked' : 'unknown'));
-  let syncState = 'unknown';
-  if (latestSync) syncState = latestSync.ok ? 'healthy' : 'degraded';
+
+  const providerSync = {
+    state: drift.state || 'unknown',
+    checked: drift.checked === true,
+    providerId: drift.providerId || (latestSync && latestSync.providerId) || '',
+    scope: drift.scope || (latestSync && latestSync.scope) || '',
+    lastSync: latestSync || null,
+  };
+  if (drift.auto !== undefined) providerSync.auto = drift.auto;
+  if (drift.autoSource) providerSync.autoSource = drift.autoSource;
+  if (drift.hermesProvider) providerSync.hermesProvider = drift.hermesProvider;
+  if (drift.reason) providerSync.reason = drift.reason;
+  if (drift.error) providerSync.error = drift.error;
+  if (drift.drift) providerSync.drift = drift.drift;
+  if (cfg.mode === 'local' && providerSync.state === 'healthy' && latestSync && latestSync.ok === false) {
+    providerSync.state = 'degraded';
+    providerSync.error = latestSync.error || 'sync-failed';
+  }
 
   const components = {
     hermes: {
@@ -1829,6 +2006,9 @@ async function connectionHealth(params, request) {
       source: cfg.mode === 'local' && localFound ? localFound.source : cfg.mode,
       error: statusOk ? null : (status.error || null),
       errorCode: statusOk ? null : (status.errorCode || null),
+      failureCount: status && Number.isInteger(status.failureCount) ? status.failureCount : 0,
+      lastSuccessAt: status && status.lastSuccessAt ? status.lastSuccessAt : null,
+      nextRetryAt: status && status.nextRetryAt ? status.nextRetryAt : null,
     },
     profile: { state: profileState, exists: profileExists, profile: cfg.mode === 'local' ? (cfg.profile || 'default') : (cfg.sshProfile || '') },
     gateway: {
@@ -1851,10 +2031,7 @@ async function connectionHealth(params, request) {
       lastError: modelStatus.lastError || null,
       refreshing: modelStatus.refreshing === true,
     },
-    providerSync: {
-      state: syncState,
-      ...(latestSync || {}),
-    },
+    providerSync,
     updateLock: {
       state: updateLockState,
       active: !!(activeLock && activeLock.active),
@@ -1886,7 +2063,10 @@ async function connectionHealth(params, request) {
   } else if (!modelStatus.fresh) {
     state = 'degraded';
     reasonCode = modelStatus.lastError ? 'model-cache-error' : 'model-cache-stale';
-  } else if (latestSync && latestSync.ok === false) {
+  } else if (providerSync.state === 'drift') {
+    state = 'degraded';
+    reasonCode = 'provider-drift';
+  } else if (providerSync.state === 'degraded' || (latestSync && latestSync.ok === false)) {
     state = 'degraded';
     reasonCode = 'sync-failed';
   }
@@ -1895,13 +2075,19 @@ async function connectionHealth(params, request) {
   const refreshCandidates = [statusNext, modelStatus.nextRefreshAt].filter((n) => typeof n === 'number' && n > 0);
   const nextRefreshAt = refreshCandidates.length ? Math.min.apply(null, refreshCandidates) : null;
   const lastSuccessCandidates = [
-    statusOk && status.cache && status.cache.storedAt ? status.cache.storedAt : null,
+    status && status.lastSuccessAt ? status.lastSuccessAt : null,
+    status && status.cache && typeof status.cache.lastSuccessAt === 'number' ? status.cache.lastSuccessAt : null,
     modelStatus.lastSuccessAt || null,
   ].filter((n) => typeof n === 'number' && n > 0);
   const lastSuccessAt = lastSuccessCandidates.length ? Math.max.apply(null, lastSuccessCandidates) : null;
-  const lastError = statusOk ? (components.updateLock.active ? 'hermes-update-in-progress' : (modelStatus.lastError || (latestSync && !latestSync.ok ? latestSync.error : null))) : (status.errorCode || status.error || 'status-failed');
+  const lastError = statusOk
+    ? (components.updateLock.active ? 'hermes-update-in-progress'
+      : (modelStatus.lastError || (providerSync.state === 'drift' ? 'provider-drift'
+        : (providerSync.state === 'degraded' ? (providerSync.error || 'sync-failed') : null))))
+    : (status.errorCode || status.error || 'status-failed');
   const hostLabel = resolveHostLabel(cfg);
   const targetLabel = resolveTargetLabel(cfg, hostLabel);
+  const statusCacheMeta = status && status.cache ? status.cache : null;
   return {
     ok: true,
     state,
@@ -1918,12 +2104,20 @@ async function connectionHealth(params, request) {
       error: status.error || null,
       errorCode: status.errorCode || null,
       timings: status.timings || null,
-      cache: status.cache || null,
+      cache: statusCacheMeta,
+      failureCount: status && Number.isInteger(status.failureCount) ? status.failureCount : 0,
+      lastSuccessAt: status && status.lastSuccessAt ? status.lastSuccessAt : null,
+      nextRetryAt: status && status.nextRetryAt ? status.nextRetryAt : null,
+      lastSuccess: status && status.lastSuccess ? status.lastSuccess : null,
     },
     components,
     timings: status.timings || null,
+    failureCount: status && Number.isInteger(status.failureCount) ? status.failureCount : 0,
+    lastAttemptAt: statusCacheMeta && typeof statusCacheMeta.storedAt === 'number' ? statusCacheMeta.storedAt : null,
     lastSuccessAt,
     nextRefreshAt,
+    nextRetryAt: status && status.nextRetryAt ? status.nextRetryAt : null,
+    lastSuccess: status && status.lastSuccess ? status.lastSuccess : null,
     lastError: lastError || null,
     updatedAt: Date.now(),
   };
@@ -2169,6 +2363,18 @@ async function runDiagnostics(params, request) {
   result.modelCache = Object.assign(modelCache.statusFor(cfg), {
     refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
   });
+  const statusSnapshot = statusCacheSnapshot(cfg, request);
+  if (statusSnapshot) result.statusCache = statusSnapshot;
+  const providerDrift = cfg.mode === 'local' ? detectProviderDrift(cfg) : null;
+  if (providerDrift && providerDrift.state === 'drift' && providerDrift.drift) {
+    result.providerDrift = {
+      state: 'drift',
+      kinds: providerDrift.drift.kinds,
+      baseUrlChanged: providerDrift.drift.baseUrlChanged,
+      models: providerDrift.drift.models,
+      defaultModelChanged: providerDrift.drift.defaultModelChanged,
+    };
+  }
   if (relatedSync) result.relatedSync = relatedSync;
   if (relatedSyncId) result.relatedSyncId = relatedSyncId;
   if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });
@@ -2290,6 +2496,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'getConfig') {
     reply({ jsonrpc: '2.0', id, result: readConfig() });
+    return;
+  }
+  if (req.method === 'exportConfig') {
+    reply({ jsonrpc: '2.0', id, result: exportConnectionConfig(params) });
+    return;
+  }
+  if (req.method === 'previewImportConfig') {
+    reply({ jsonrpc: '2.0', id, result: previewImportedConfig(params) });
     return;
   }
   if (req.method === 'setConfig') {
