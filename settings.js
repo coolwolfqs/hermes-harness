@@ -47,6 +47,30 @@
       maintRefreshModels: '刷新模型目录',
       maintPreviewSync: '预览同步',
       maintBackups: '查看/恢复备份',
+      healthTitle: '连接健康度',
+      healthHelp: '汇总 Hermes、profile、Gateway、模型缓存、供应商同步和更新锁状态；刷新不会改变任何配置。',
+      refreshHealth: '刷新健康状态',
+      refreshingHealth: '刷新中…',
+      healthHealthy: '正常',
+      healthDegraded: '需注意',
+      healthBlocked: '不可用',
+      healthUnknown: '未知',
+      healthSummaryHealthy: '当前连接正常，Hermes 与模型缓存均可用。',
+      healthSummaryUpdate: 'Hermes 正在更新，请等待更新完成后刷新健康状态。',
+      healthSummaryHermesMissing: '未找到可用的 Hermes，请检查安装路径或切换连接方式。',
+      healthSummaryProfileMissing: '未找到对应的 Hermes profile，请选择已有 profile 或创建配置。',
+      healthSummaryGatewayStopped: 'Hermes Gateway 未运行，请启动 Gateway 后重试。',
+      healthSummaryModelCacheEmpty: '连接正常，但尚未发现模型；请刷新模型目录或检查 Hermes 供应商。',
+      healthSummaryModelCacheStale: '模型缓存已过期或上次刷新失败；可尝试刷新模型目录。',
+      healthSummarySyncFailed: '最近一次供应商同步失败，请检查供应商配置。',
+      healthSummaryBlocked: '连接不可用，请运行体检或检查连接配置。',
+      healthGateway: 'Gateway',
+      healthProviderSync: '供应商同步',
+      healthUpdateLock: '更新锁',
+      healthLastSuccess: '上次成功',
+      healthNextRefresh: '下次自动刷新',
+      healthLastError: '最近失败',
+      healthNone: '无',
       modeLabel: '运行模式',
       modeLocal: '本机（运行这台电脑上的 Hermes）',
       modeSsh: 'SSH（在另一台节点上运行 Hermes）',
@@ -225,6 +249,10 @@
         'cindy-provider': '打开 Cindy 模型供应商设置，确认供应商存在且配置了有效 baseUrl，再重新选择。',
         'config-fix': '检查 Hermes profile 配置是否存在、可读写，必要时用备份恢复。',
         'model-discovery': '确认 Hermes 供应商已配置聊天模型，并刷新模型列表或重新检测。',
+        'slow-hermes-startup': 'Hermes CLI 启动偏慢；检查磁盘/杀毒软件负载，并尽量使用热缓存或更轻量的 profile。',
+        'network-tls-proxy': '检测到网络、TLS、代理或超时问题；检查网络可达性、代理绕过规则和 TLS 稳定性。',
+        'cindy-provider-unconfigured': 'Cindy 尚未配置自定义供应商，因此跳过供应商同步；如果由 Hermes 自己管理模型，这是正常状态。',
+        'model-cache-stale': '模型缓存已过期或上次刷新失败；可在维护操作中刷新模型列表。',
         'fix-config': '检查设置项格式后重新保存。',
         'generic-check': '按失败检查项提示修复后重新运行体检。'
       },
@@ -280,6 +308,30 @@
       maintRefreshModels: 'Refresh model catalog',
       maintPreviewSync: 'Preview sync',
       maintBackups: 'View / restore backups',
+      healthTitle: 'Connection health',
+      healthHelp: 'Summarizes Hermes, profile, Gateway, model cache, provider sync and update lock status; refreshing changes no configuration.',
+      refreshHealth: 'Refresh health',
+      refreshingHealth: 'Refreshing…',
+      healthHealthy: 'Healthy',
+      healthDegraded: 'Degraded',
+      healthBlocked: 'Blocked',
+      healthUnknown: 'Unknown',
+      healthSummaryHealthy: 'The connection is healthy; Hermes and the model cache are available.',
+      healthSummaryUpdate: 'Hermes is updating; wait for it to finish, then refresh health.',
+      healthSummaryHermesMissing: 'No usable Hermes was found; check the install path or connection mode.',
+      healthSummaryProfileMissing: 'The configured Hermes profile was not found; choose or create one first.',
+      healthSummaryGatewayStopped: 'The Hermes Gateway is not running; start it and try again.',
+      healthSummaryModelCacheEmpty: 'The connection works, but no models were discovered; refresh models or check the Hermes provider.',
+      healthSummaryModelCacheStale: 'The model cache is stale or its last refresh failed; try refreshing models.',
+      healthSummarySyncFailed: 'The latest provider sync failed; check the provider configuration.',
+      healthSummaryBlocked: 'The connection is blocked; run diagnostics or review the connection settings.',
+      healthGateway: 'Gateway',
+      healthProviderSync: 'Provider sync',
+      healthUpdateLock: 'Update lock',
+      healthLastSuccess: 'Last success',
+      healthNextRefresh: 'Next auto refresh',
+      healthLastError: 'Last error',
+      healthNone: 'None',
       modeLabel: 'Run mode',
       modeLocal: 'Local (Hermes on this computer)',
       modeSsh: 'SSH (Hermes on another node)',
@@ -458,6 +510,10 @@
         'cindy-provider': 'Open Cindy model provider settings, verify a provider with a valid baseUrl, and select it again.',
         'config-fix': 'Check that the Hermes profile config is readable/writable and restore a backup if needed.',
         'model-discovery': 'Make sure the Hermes provider has chat models configured, then refresh models or check again.',
+        'slow-hermes-startup': 'Hermes CLI startup is slow; check disk/antivirus load and use a warm cache or a lighter profile when possible.',
+        'network-tls-proxy': 'Network, TLS, proxy or timeout issues were detected; check connectivity, proxy bypass rules and TLS stability.',
+        'cindy-provider-unconfigured': 'No Cindy custom provider is configured, so provider sync is skipped; this is normal when Hermes manages its own models.',
+        'model-cache-stale': 'The model cache is stale or its last refresh failed; refresh models from maintenance actions.',
         'fix-config': 'Fix the profile name or settings values and save again.',
         'generic-check': 'Resolve the failed checks and run diagnostics again.'
       },
@@ -513,6 +569,30 @@
       maintRefreshModels: 'モデル一覧を更新',
       maintPreviewSync: '同期をプレビュー',
       maintBackups: 'バックアップ表示 / 復元',
+      healthTitle: '接続ヘルス',
+      healthHelp: 'Hermes、profile、Gateway、モデルキャッシュ、プロバイダー同期、更新ロックの状態をまとめて表示します。更新しても設定は変更されません。',
+      refreshHealth: 'ヘルスを更新',
+      refreshingHealth: '更新中…',
+      healthHealthy: '正常',
+      healthDegraded: '注意',
+      healthBlocked: '利用不可',
+      healthUnknown: '不明',
+      healthSummaryHealthy: '接続は正常です。Hermes とモデルキャッシュを利用できます。',
+      healthSummaryUpdate: 'Hermes を更新中です。完了してからヘルスを更新してください。',
+      healthSummaryHermesMissing: '利用可能な Hermes が見つかりません。インストールパスまたは接続方式を確認してください。',
+      healthSummaryProfileMissing: 'Hermes profile が見つかりません。既存の profile を選択するか作成してください。',
+      healthSummaryGatewayStopped: 'Hermes Gateway が実行されていません。起動してから再試行してください。',
+      healthSummaryModelCacheEmpty: '接続は正常ですがモデルが見つかりません。モデル一覧を更新するか Hermes プロバイダーを確認してください。',
+      healthSummaryModelCacheStale: 'モデルキャッシュが古いか前回の更新に失敗しました。モデル一覧の更新を試してください。',
+      healthSummarySyncFailed: '最近のプロバイダー同期に失敗しました。プロバイダー設定を確認してください。',
+      healthSummaryBlocked: '接続を利用できません。診断を実行するか接続設定を確認してください。',
+      healthGateway: 'Gateway',
+      healthProviderSync: 'プロバイダー同期',
+      healthUpdateLock: '更新ロック',
+      healthLastSuccess: '前回成功',
+      healthNextRefresh: '次回自動更新',
+      healthLastError: '最近のエラー',
+      healthNone: 'なし',
       modeLabel: '実行モード',
       modeLocal: 'ローカル（このコンピューターの Hermes）',
       modeSsh: 'SSH（別のノード上の Hermes）',
@@ -691,6 +771,10 @@
         'cindy-provider': 'Cindy のモデルプロバイダー設定を開き、有効な baseUrl のプロバイダーを確認してから再選択してください。',
         'config-fix': 'Hermes profile の設定が存在し読み書き可能か確認し、必要ならバックアップから復元してください。',
         'model-discovery': 'Hermes プロバイダーにチャットモデルが設定されているか確認し、モデル一覧を更新するか再確認してください。',
+        'slow-hermes-startup': 'Hermes CLI の起動が遅いです。ディスクやウイルス対策の負荷を確認し、可能ならウォームキャッシュや軽量な profile を使用してください。',
+        'network-tls-proxy': 'ネットワーク、TLS、プロキシ、タイムアウトの問題を検出しました。接続性、プロキシのバイパス設定、TLS の安定性を確認してください。',
+        'cindy-provider-unconfigured': 'Cindy のカスタムプロバイダーが未設定のためプロバイダー同期をスキップしました。Hermes 側でモデルを管理している場合は正常です。',
+        'model-cache-stale': 'モデルキャッシュが古いか前回の更新に失敗しました。保守操作からモデル一覧を更新してください。',
         'fix-config': '設定値の形式を確認して再保存してください。',
         'generic-check': '失敗したチェック項目を修復してから診断を再実行してください。'
       },
@@ -746,6 +830,30 @@
       maintRefreshModels: '모델 목록 새로고침',
       maintPreviewSync: '동기화 미리보기',
       maintBackups: '백업 보기 / 복원',
+      healthTitle: '연결 상태',
+      healthHelp: 'Hermes, profile, Gateway, 모델 캐시, 공급자 동기화 및 업데이트 잠금 상태를 요약합니다. 새로고침은 설정을 변경하지 않습니다.',
+      refreshHealth: '상태 새로고침',
+      refreshingHealth: '새로고침 중…',
+      healthHealthy: '정상',
+      healthDegraded: '주의',
+      healthBlocked: '사용 불가',
+      healthUnknown: '알 수 없음',
+      healthSummaryHealthy: '연결이 정상입니다. Hermes와 모델 캐시를 사용할 수 있습니다.',
+      healthSummaryUpdate: 'Hermes가 업데이트 중입니다. 완료된 후 상태를 새로고침하세요.',
+      healthSummaryHermesMissing: '사용 가능한 Hermes를 찾지 못했습니다. 설치 경로나 연결 방식을 확인하세요.',
+      healthSummaryProfileMissing: 'Hermes profile을 찾지 못했습니다. 기존 profile을 선택하거나 먼저 생성하세요.',
+      healthSummaryGatewayStopped: 'Hermes Gateway가 실행 중이 아닙니다. 시작한 후 다시 시도하세요.',
+      healthSummaryModelCacheEmpty: '연결은 정상이지만 모델을 찾지 못했습니다. 모델 목록을 새로고침하거나 Hermes 공급자를 확인하세요.',
+      healthSummaryModelCacheStale: '모델 캐시가 오래되었거나 마지막 새로고침이 실패했습니다. 모델 목록 새로고침을 시도하세요.',
+      healthSummarySyncFailed: '최근 공급자 동기화에 실패했습니다. 공급자 설정을 확인하세요.',
+      healthSummaryBlocked: '연결을 사용할 수 없습니다. 진단을 실행하거나 연결 설정을 확인하세요.',
+      healthGateway: 'Gateway',
+      healthProviderSync: '공급자 동기화',
+      healthUpdateLock: '업데이트 잠금',
+      healthLastSuccess: '마지막 성공',
+      healthNextRefresh: '다음 자동 새로고침',
+      healthLastError: '최근 오류',
+      healthNone: '없음',
       modeLabel: '실행 모드',
       modeLocal: '로컬(이 컴퓨터의 Hermes)',
       modeSsh: 'SSH(다른 노드의 Hermes)',
@@ -924,6 +1032,10 @@
         'cindy-provider': 'Cindy 모델 공급자 설정을 열어 유효한 baseUrl 공급자가 있는지 확인한 뒤 다시 선택하세요.',
         'config-fix': 'Hermes profile 설정이 존재하고 읽기/쓰기가 가능한지 확인하고 필요하면 백업으로 복원하세요.',
         'model-discovery': 'Hermes 공급자에 채팅 모델이 설정되어 있는지 확인하고 모델 목록을 새로고침하거나 다시 확인하세요.',
+        'slow-hermes-startup': 'Hermes CLI 시작이 느립니다. 디스크나 백신 부하를 확인하고 가능하면 웜 캐시 또는 가벼운 profile을 사용하세요.',
+        'network-tls-proxy': '네트워크, TLS, 프록시 또는 타임아웃 문제가 감지되었습니다. 연결성, 프록시 우회 규칙, TLS 안정성을 확인하세요.',
+        'cindy-provider-unconfigured': 'Cindy 사용자 지정 공급자가 설정되지 않아 공급자 동기화를 건너뛰었습니다. Hermes가 모델을 직접 관리하면 정상입니다.',
+        'model-cache-stale': '모델 캐시가 오래되었거나 마지막 새로고침이 실패했습니다. 유지관리 작업에서 모델 목록을 새로고침하세요.',
         'fix-config': '설정 값 형식을 확인한 뒤 다시 저장하세요.',
         'generic-check': '실패한 검사 항목을 수정한 뒤 진단을 다시 실행하세요.'
       },
@@ -972,6 +1084,9 @@
     $('maint-refresh-models-btn').textContent = t.maintRefreshModels;
     $('maint-preview-sync-btn').textContent = t.maintPreviewSync;
     $('maint-backups-btn').textContent = t.maintBackups;
+    $('health-title').textContent = t.healthTitle;
+    $('health-help').textContent = t.healthHelp;
+    $('refresh-health-btn').textContent = t.refreshHealth;
     $('mode-label').textContent = t.modeLabel;
     $('mode').options[0].textContent = t.modeLocal;
     $('mode').options[1].textContent = t.modeSsh;
@@ -1780,6 +1895,102 @@
     }
   }
 
+  function healthStateLabel(state) {
+    if (state === 'healthy') return t.healthHealthy;
+    if (state === 'degraded') return t.healthDegraded;
+    if (state === 'blocked') return t.healthBlocked;
+    return t.healthUnknown;
+  }
+
+  function healthSummaryText(health) {
+    var state = health && health.state;
+    var reason = (health && health.reasonCode) || '';
+    if (state === 'healthy') return t.healthSummaryHealthy;
+    if (state === 'degraded') {
+      if (reason === 'sync-failed') return t.healthSummarySyncFailed;
+      if (reason === 'model-cache-empty') return t.healthSummaryModelCacheEmpty;
+      return t.healthSummaryModelCacheStale;
+    }
+    if (reason === 'update-in-progress') return t.healthSummaryUpdate;
+    if (reason === 'hermes-not-found') return t.healthSummaryHermesMissing;
+    if (reason === 'profile-missing') return t.healthSummaryProfileMissing;
+    if (reason === 'gateway-stopped') return t.healthSummaryGatewayStopped;
+    return t.healthSummaryBlocked;
+  }
+
+  function renderHealth(health) {
+    var badge = $('health-state');
+    var summary = $('health-summary');
+    var comps = $('health-components');
+    var times = $('health-times');
+    if (!badge || !summary) return;
+    if (!health || health.ok === false) {
+      badge.textContent = t.healthBlocked;
+      badge.setAttribute('data-tone', 'error');
+      summary.textContent = t.healthSummaryBlocked + (health && health.error ? ' (' + errorText(health.error) + ')' : '');
+      summary.setAttribute('data-tone', 'error');
+      if (comps) { comps.hidden = true; comps.textContent = ''; }
+      if (times) { times.textContent = ''; times.hidden = true; }
+      return;
+    }
+    var state = health.state || 'unknown';
+    badge.textContent = healthStateLabel(state);
+    if (state === 'healthy') badge.setAttribute('data-tone', 'success');
+    else if (state === 'blocked') badge.setAttribute('data-tone', 'error');
+    else if (state === 'degraded') badge.setAttribute('data-tone', 'warning');
+    else badge.removeAttribute('data-tone');
+    summary.textContent = healthSummaryText(health);
+    summary.removeAttribute('data-tone');
+    var c = health.components || {};
+    var rows = [
+      [t.probeCheckHermes, c.hermes],
+      [t.profileLabel, c.profile],
+      [t.healthGateway, c.gateway],
+      [t.modelCacheLabel, c.modelCache],
+      [t.healthProviderSync, c.providerSync],
+      [t.healthUpdateLock, c.updateLock],
+    ];
+    var lines = [];
+    for (var i = 0; i < rows.length; i++) {
+      var item = rows[i][1];
+      if (!item) continue;
+      var line = rows[i][0] + ': ' + healthStateLabel(item.state);
+      if (rows[i][0] === t.modelCacheLabel && typeof item.modelCount === 'number' && item.modelCount > 0) {
+        line += ' · ' + t.models(item.modelCount);
+      }
+      if (rows[i][0] === t.healthProviderSync && item.providerId) line += ' · ' + item.providerId;
+      if (rows[i][0] === t.probeCheckHermes && item.errorCode) line += ' · ' + errorText(item.errorCode);
+      lines.push(line);
+    }
+    if (comps) {
+      comps.textContent = lines.join('\n');
+      comps.hidden = !lines.length;
+    }
+    if (times) {
+      var parts = [
+        t.healthLastSuccess + ': ' + (health.lastSuccessAt ? new Date(health.lastSuccessAt).toLocaleString() : t.healthNone),
+        t.healthNextRefresh + ': ' + (health.nextRefreshAt ? new Date(health.nextRefreshAt).toLocaleString() : t.healthNone),
+        t.healthLastError + ': ' + (health.lastError ? errorText(health.lastError) : t.healthNone),
+      ];
+      times.textContent = parts.join(' · ');
+      times.hidden = false;
+    }
+  }
+
+  async function loadConnectionHealth(force) {
+    var btn = $('refresh-health-btn');
+    if (btn) { btn.disabled = true; btn.textContent = t.refreshingHealth; }
+    try {
+      var res = await request('connection-health', { config: collectForm(), refresh: force === true }, 30000);
+      if (res.ok && res.health) renderHealth(res.health);
+      else renderHealth({ ok: false, error: res.error || 'unavailable' });
+    } catch (e) {
+      renderHealth({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = t.refreshHealth; }
+    }
+  }
+
   function showPublish(publish) {
     if (publish && publish.sync) showSync(publish.sync);
     if (publish && publish.modelCache) renderModelCache(publish.modelCache);
@@ -1915,6 +2126,7 @@
     loadModelCacheStatus();
     loadSyncHistory();
     loadBackups();
+    loadConnectionHealth(false);
     if (res.publish && res.publish.available === false) {
       setMessage(t.saved + ' ' + (res.publish.message || t.notReady), 'error');
     } else {
@@ -2040,6 +2252,7 @@
   $('maint-refresh-models-btn').addEventListener('click', function () { $('refresh-models-btn').click(); });
   $('maint-preview-sync-btn').addEventListener('click', function () { $('sync-preview-btn').click(); });
   $('maint-backups-btn').addEventListener('click', function () { $('load-backups-btn').click(); });
+  $('refresh-health-btn').addEventListener('click', function () { loadConnectionHealth(true); });
 
   $('refresh').addEventListener('click', async function () {
     var btn = $('refresh');
@@ -2058,6 +2271,7 @@
         loadSyncHistory();
         loadBackups();
         loadDiagnosticsHistory();
+        loadConnectionHealth(false);
         setMessage(t.refreshed, 'success');
       } else {
         setMessage(errorText(res.error), 'error');
@@ -2240,7 +2454,9 @@
             if (r.status) lastStatus = r.status;
             showPublish(r.publish);
           }
-        }).catch(function () {});
+        }).catch(function () {}).then(function () {
+          loadConnectionHealth(false);
+        });
       } else {
         setMessage(errorText(res.error || t.loadFailed), 'error');
       }

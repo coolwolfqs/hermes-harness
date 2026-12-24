@@ -21,6 +21,7 @@
   }
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .badge[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .badge[data-tone="warning"] { color: var(--status-warning, #a15c00); }
   .badge[data-tone="error"] { color: var(--error-fg, #b42318); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .note { margin: 10px 0 0; color: var(--text-secondary, #5c5c58); }
@@ -96,6 +97,17 @@
   <p class="help" id="sync-status"></p>
   <p class="help" id="model-cache-status"></p>
 
+  <div class="section" id="health-section">
+    <div class="section-title" id="health-title"></div>
+    <p class="help" id="health-help"></p>
+    <p><span class="badge" id="health-state" data-tone="neutral">—</span></p>
+    <p class="help" id="health-summary"></p>
+    <pre class="help mono preview" id="health-components" hidden></pre>
+    <p class="help" id="health-times"></p>
+    <div class="actions">
+      <button id="refresh-health-btn" type="button"></button>
+    </div>
+  </div>
 
   <div class="section" id="setup-section">
     <div class="section-title" id="setup-title"></div>

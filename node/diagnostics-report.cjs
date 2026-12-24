@@ -63,6 +63,16 @@ function buildDiagnosticsReport(cfg, result) {
     const lock = result.updateLock;
     lines.push('updateLock: active' + (lock.pid ? ' (pid=' + lock.pid + ')' : '') + (lock.source ? ' source=' + lock.source : ''));
   }
+  if (result.modelCache && typeof result.modelCache === 'object') {
+    const mc = result.modelCache;
+    const mcParts = [];
+    if (mc.source) mcParts.push('source=' + mc.source);
+    if (typeof mc.modelCount === 'number') mcParts.push('models=' + mc.modelCount);
+    if (typeof mc.fresh === 'boolean') mcParts.push('fresh=' + mc.fresh);
+    if (mc.lastError) mcParts.push('lastError=' + mc.lastError);
+    if (mc.nextRefreshAt) mcParts.push('nextRefreshAt=' + mc.nextRefreshAt);
+    if (mcParts.length) lines.push('modelCache: ' + mcParts.join(' '));
+  }
   if (result.provider) {
     var providerParts = [String(result.provider.id || '')];
     if (result.provider.auto) providerParts.push('auto=' + (result.provider.autoSource || 'true'));
@@ -145,6 +155,21 @@ function buildSuggestions(result) {
       }
     }
     if (id === 'modelDiscovery') add('model-discovery', id, 'Make sure the Hermes provider has chat models configured, then refresh models or check again.', 'warning');
+  }
+  if (result && result.timings && typeof result.timings === 'object') {
+    const t = result.timings;
+    if ((Number(t.totalMs) >= 3000) || (Number(t.versionMs) >= 2500) || (Number(t.acpCheckMs) >= 3000)) {
+      add('slow-hermes-startup', '', 'Hermes CLI startup is slow; check disk/antivirus load and consider a local warm cache or lighter profile.', 'warning');
+    }
+  }
+  const networkError = failed.map((c) => String(c.error || '')).find((e) => /timed out|timeout|tls|ssl|handshake|schannel|econnreset|econnrefused|enotfound|eai_again|unexpected eof|proxy/i.test(e));
+  if (networkError) add('network-tls-proxy', '', 'Network, TLS, proxy or timeout errors were detected; check connectivity, proxy bypass rules, and TLS stability.', 'warning');
+  if (checks.some((c) => (c.id === 'cindyProvider' || c.id === 'sync') && c.ok && /skipped \(no Cindy provider configured\)/i.test(String(c.value || '')))) {
+    add('cindy-provider-unconfigured', '', 'No Cindy custom provider is configured, so provider sync is skipped; this is normal when Hermes manages its own models.', 'warning');
+  }
+  if (result && result.modelCache && typeof result.modelCache === 'object'
+    && (result.modelCache.lastError || result.modelCache.stale)) {
+    add('model-cache-stale', '', 'The model cache is stale or its last refresh failed; refresh models from the maintenance actions.', 'warning');
   }
   if (result && result.ok === false && result.error && !out.length) {
     const code = String(result.error);

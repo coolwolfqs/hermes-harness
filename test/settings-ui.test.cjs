@@ -199,6 +199,21 @@ function buildSettingsHarness(options) {
         return { type: 'status-result', reqId: msg.reqId, ok: true, publish, status: {
           ok: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
         } };
+      case 'connection-health':
+        return { type: 'connection-health-result', reqId: msg.reqId, ok: true, health: (options && options.health) || {
+          ok: true, state: 'healthy', reasonCode: 'all-good', mode: 'local',
+          hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
+          components: {
+            hermes: { state: 'healthy', found: true },
+            profile: { state: 'healthy', exists: true, profile: 'cindy' },
+            gateway: { state: 'healthy', probeState: 'running', probed: true },
+            modelCache: { state: 'healthy', source: 'local', hasCache: true, fresh: true, modelCount: 3, lastError: null },
+            providerSync: { state: 'healthy', ok: true, providerId: 'newapi' },
+            updateLock: { state: 'healthy', active: false },
+          },
+          lastSuccessAt: now.getTime(), nextRefreshAt: now.getTime() + 1800000, lastError: null,
+          timings: { versionMs: 120, acpCheckMs: 260, totalMs: 270 },
+        } };
       case 'discover-setup':
         return { type: 'discover-setup-result', reqId: msg.reqId, ok: true, result: {
           ok: true, ready: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
@@ -567,6 +582,49 @@ test('settings page save-and-test preserves inputs and skips saving on failure',
   const beforeBackups = requests.filter((r) => r.type === 'list-backups').length;
   await elements['maint-backups-btn'].click();
   await waitFor(() => requests.filter((r) => r.type === 'list-backups').length > beforeBackups, 'maintenance backups');
+});
+
+test('settings page renders connection health summary and refreshes it with a forced status check', async () => {
+  const h = buildSettingsHarness();
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'connection-health'), 'initial health load');
+  await waitFor(() => elements['health-state'].textContent === '正常', 'healthy badge');
+  assert.equal(elements['health-state'].getAttribute('data-tone'), 'success');
+  assert.match(elements['health-summary'].textContent, /当前连接正常/);
+  assert.match(elements['health-components'].textContent, /Gateway: 正常/);
+  assert.match(elements['health-components'].textContent, /模型缓存: 正常/);
+  assert.match(elements['health-times'].textContent, /上次成功/);
+  assert.match(elements['health-times'].textContent, /下次自动刷新/);
+  const before = requests.filter((r) => r.type === 'connection-health').length;
+  await elements['refresh-health-btn'].click();
+  await waitFor(() => requests.filter((r) => r.type === 'connection-health').length > before, 'manual health refresh');
+  const last = requests.filter((r) => r.type === 'connection-health').pop();
+  assert.equal(last.refresh, true);
+});
+
+test('settings page shows blocked update-lock connection health', async () => {
+  const h = buildSettingsHarness({
+    health: {
+      ok: true, state: 'blocked', reasonCode: 'update-in-progress', mode: 'local',
+      hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
+      components: {
+        hermes: { state: 'blocked', found: true, errorCode: 'hermes-update-in-progress' },
+        profile: { state: 'healthy', exists: true },
+        gateway: { state: 'unknown' },
+        modelCache: { state: 'healthy', modelCount: 2, fresh: true },
+        providerSync: { state: 'unknown' },
+        updateLock: { state: 'blocked', active: true },
+      },
+      lastSuccessAt: Date.now() - 60000, nextRefreshAt: null, lastError: 'hermes-update-in-progress',
+    },
+  });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'connection-health'), 'health load');
+  await waitFor(() => elements['health-state'].textContent === '不可用', 'blocked badge');
+  assert.equal(elements['health-state'].getAttribute('data-tone'), 'error');
+  assert.match(elements['health-summary'].textContent, /Hermes 正在更新/);
+  assert.match(elements['health-components'].textContent, /更新锁: 不可用/);
+  assert.match(elements['health-times'].textContent, /Hermes 正在更新/);
 });
 
 test('settings page HTTP mode validates plaintext confirmation and saves vault token without leaking it', async () => {

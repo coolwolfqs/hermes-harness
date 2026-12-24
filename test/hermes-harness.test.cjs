@@ -373,6 +373,49 @@ test('worker testConfig validates the connection and model discoverability befor
   }
 });
 
+test('worker connection health aggregates components and reflects update-lock degradation', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const hermesHome = path.join(dir, 'hermes-home');
+  fs.mkdirSync(hermesHome, { recursive: true });
+  fs.writeFileSync(path.join(hermesHome, 'config.yaml'), 'model: {}\n');
+  const log = path.join(dir, 'health.log');
+  const bin = fakeHermes(path.join(dir, 'hermes-health'), log);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = { mode: 'local', profile: 'default', hermesPath: bin, sshHost: '', sshCwd: '' };
+  config.writeConfig(cfg, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg, [{ id: 'custom:demo:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({ HOME: home, HERMES_HOME: hermesHome, HERMES_HARNESS_SETTINGS: settings });
+  try {
+    const healthy = await worker.call('connectionHealth', { config: cfg });
+    assert.equal(healthy.result.ok, true);
+    assert.equal(healthy.result.state, 'healthy');
+    assert.equal(healthy.result.reasonCode, 'all-good');
+    assert.equal(healthy.result.components.hermes.state, 'healthy');
+    assert.equal(healthy.result.components.profile.state, 'healthy');
+    assert.equal(healthy.result.components.gateway.state, 'healthy');
+    assert.equal(healthy.result.components.gateway.probeState, 'running');
+    assert.equal(healthy.result.components.modelCache.state, 'healthy');
+    assert.equal(healthy.result.components.updateLock.active, false);
+    assert.ok(healthy.result.lastSuccessAt > 0);
+    assert.ok(healthy.result.nextRefreshAt > 0);
+
+    fs.writeFileSync(path.join(hermesHome, '.hermes-update-in-progress'), String(process.pid) + '\n' + Math.floor(Date.now() / 1000) + '\n');
+    const blocked = await worker.call('connectionHealth', { config: cfg, refresh: true });
+    assert.equal(blocked.result.ok, true);
+    assert.equal(blocked.result.state, 'blocked');
+    assert.equal(blocked.result.reasonCode, 'update-in-progress');
+    assert.equal(blocked.result.components.hermes.state, 'blocked');
+    assert.equal(blocked.result.components.hermes.errorCode, 'hermes-update-in-progress');
+    assert.equal(blocked.result.components.updateLock.state, 'blocked');
+    assert.equal(blocked.result.components.updateLock.active, true);
+    assert.equal(blocked.result.lastError, 'hermes-update-in-progress');
+  } finally {
+    worker.stop();
+  }
+});
+
 test('worker status classifies Hermes update lock text from CLI output', async () => {
   const dir = tempDir();
   const home = path.join(dir, 'home');

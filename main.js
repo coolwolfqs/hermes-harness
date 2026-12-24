@@ -330,6 +330,15 @@ if (channel) {
           : { type: 'test-config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'connection-health') {
+        const params = { config: msg.config || {} };
+        if (msg.refresh === true) params.refresh = true;
+        const r = await cindy.node.request({ method: 'connectionHealth', params, timeoutMs: 30000 });
+        channel.postMessage(r.ok
+          ? { type: 'connection-health-result', reqId: msg.reqId, ok: true, health: r.result }
+          : { type: 'connection-health-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'sync-preview') {
         const params = {};
         if (typeof msg.providerId === 'string') params.providerId = msg.providerId.trim();
@@ -437,6 +446,8 @@ if (channel) {
         channel.postMessage({ type: 'discover-setup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'test-config') {
         channel.postMessage({ type: 'test-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'connection-health') {
+        channel.postMessage({ type: 'connection-health-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'run-diagnostics') {
         channel.postMessage({ type: 'run-diagnostics-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'model-cache-status') {

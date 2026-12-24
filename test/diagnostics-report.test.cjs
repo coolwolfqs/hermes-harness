@@ -72,6 +72,35 @@ test('diagnostic filenames are timestamped txt files', () => {
 });
 
 
+test('diagnostics suggestions cover slow startup, network/TLS, skipped provider sync and stale model cache', () => {
+  const suggestions = report.buildSuggestions({
+    ok: false,
+    mode: 'http',
+    timings: { versionMs: 1200, acpCheckMs: 3200, totalMs: 3500 },
+    modelCache: { source: 'local', hasCache: true, stale: true, lastError: 'probe timeout' },
+    checks: [
+      { id: 'health', ok: false, error: 'TLS handshake timed out (schannel)' },
+      { id: 'cindyProvider', ok: true, value: 'skipped (no Cindy provider configured)' },
+    ],
+  });
+  const codes = suggestions.map((s) => s.code);
+  for (const code of ['slow-hermes-startup', 'network-tls-proxy', 'cindy-provider-unconfigured', 'model-cache-stale']) {
+    assert.ok(codes.includes(code), 'missing diagnostic suggestion ' + code);
+  }
+  assert.equal(new Set(codes).size, codes.length);
+
+  const text = report.buildDiagnosticsReport(
+    { mode: 'local', profile: 'cindy' },
+    {
+      ok: true, generatedAt: '2026-12-21T00:00:00.000Z', pluginVersion: '1.18.4',
+      checks: [], suggestions,
+      modelCache: { source: 'local', modelCount: 2, fresh: false, lastError: 'timeout', nextRefreshAt: 123456 },
+    },
+  );
+  assert.match(text, /modelCache: source=local models=2 fresh=false lastError=timeout nextRefreshAt=123456/);
+  assert.match(text, /- \[warning\] network-tls-proxy:/);
+});
+
 test('builds actionable localized suggestion codes for failed checks and includes them in report', () => {
   const suggestions = report.buildSuggestions({
     ok: false, mode: 'http', checks: [

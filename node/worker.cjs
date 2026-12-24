@@ -1741,6 +1741,186 @@ async function discoverSetup(params) {
   };
 }
 
+const gatewayProbeCache = new Map();
+
+async function probeLocalGateway(foundPath, cfg, force) {
+  const key = [foundPath, cfg.profile || 'default'].join('\n');
+  const cached = gatewayProbeCache.get(key);
+  if (!force && cached && Date.now() - cached.at < 30000) return cached.value;
+  const started = Date.now();
+  const r = await run(foundPath, localProfileArgs(cfg.profile).concat(['status']), 8000);
+  const text = redactSensitiveText(((r.stdout || '') + '\n' + (r.stderr || '')).trim());
+  let state = 'unknown';
+  if (/gateway[^\n]{0,40}(running|✓|✔|ok)/i.test(text) || /gateway\s*[:=]\s*(running|✓|✔|ok)/i.test(text)) state = 'running';
+  else if (/gateway[^\n]{0,40}(stopped|not running|failed|error)/i.test(text)) state = 'stopped';
+  else if (!r.err && /\brunning\b/i.test(text)) state = 'running';
+  const value = {
+    state,
+    ok: state === 'running',
+    probed: true,
+    ms: Date.now() - started,
+  };
+  if (state === 'unknown' && r.err) value.error = short(r.err.message || (r.err.killed ? 'timeout' : 'gateway-status-failed'), 160);
+  if (state !== 'unknown' && text) value.detail = short(text.split(/\r?\n/).find((line) => /gateway/i.test(line)) || '', 160);
+  gatewayProbeCache.set(key, { at: Date.now(), value });
+  if (gatewayProbeCache.size > 16) {
+    const oldest = gatewayProbeCache.keys().next().value;
+    if (oldest !== undefined) gatewayProbeCache.delete(oldest);
+  }
+  return value;
+}
+
+async function connectionHealth(params, request) {
+  const resolved = diagnosticConfig(params);
+  if (!resolved.ok) {
+    return {
+      ok: false, state: 'blocked', reasonCode: 'invalid-config', error: resolved.error,
+      generatedAt: new Date().toISOString(), components: {}, suggestions: [],
+    };
+  }
+  const cfg = resolved.cfg;
+  const force = !!(params && params.refresh === true);
+  const status = await getStatusWithCache(cfg, request, { refresh: force });
+  const statusOk = status && status.ok === true;
+  const modelStatus = Object.assign(modelCache.statusFor(cfg), {
+    refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+  });
+  const latestSync = latestSyncSummary();
+  const localFound = cfg.mode === 'local' ? findHermes(cfg) : null;
+  const profilePath = cfg.mode === 'local' ? profileConfigPath(cfg.profile || 'default') : '';
+  let profileExists = null;
+  if (cfg.mode === 'local') {
+    try { profileExists = fs.statSync(profilePath).isFile(); } catch { profileExists = false; }
+  }
+  const activeLock = (status && status.updateLock) || (cfg.mode === 'local' ? detectLocalUpdateLock() : null);
+
+  let gateway;
+  if (cfg.mode === 'http') {
+    gateway = { state: statusOk ? 'running' : 'unknown', probed: statusOk, detail: statusOk ? 'HTTP API reachable' : '' };
+  } else if (cfg.mode === 'local' && localFound && localFound.path && statusOk && !activeLock) {
+    gateway = await probeLocalGateway(localFound.path, cfg, force);
+  } else {
+    gateway = { state: 'unknown', probed: false, detail: activeLock ? 'update in progress' : 'not probed' };
+  }
+
+  const hermesState = cfg.mode === 'local'
+    ? (localFound && localFound.path ? (statusOk ? 'healthy' : 'blocked') : 'blocked')
+    : (statusOk ? 'healthy' : 'blocked');
+  const updateLockState = activeLock && activeLock.active ? 'blocked' : 'healthy';
+  const profileState = cfg.mode === 'local' ? (profileExists ? 'healthy' : 'blocked') : 'unknown';
+  const gatewayState = gateway.state === 'running' ? 'healthy' : (gateway.state === 'stopped' ? 'blocked' : (gateway.state === 'unknown' ? 'unknown' : 'degraded'));
+  const cacheState = modelStatus.fresh ? 'healthy'
+    : (modelStatus.hasCache ? 'degraded' : (modelStatus.lastError ? 'blocked' : 'unknown'));
+  let syncState = 'unknown';
+  if (latestSync) syncState = latestSync.ok ? 'healthy' : 'degraded';
+
+  const components = {
+    hermes: {
+      state: hermesState,
+      found: cfg.mode === 'local' ? !!(localFound && localFound.path) : null,
+      source: cfg.mode === 'local' && localFound ? localFound.source : cfg.mode,
+      error: statusOk ? null : (status.error || null),
+      errorCode: statusOk ? null : (status.errorCode || null),
+    },
+    profile: { state: profileState, exists: profileExists, profile: cfg.mode === 'local' ? (cfg.profile || 'default') : (cfg.sshProfile || '') },
+    gateway: {
+      state: gatewayState,
+      probeState: gateway.state,
+      probed: gateway.probed === true,
+      ms: gateway.ms || 0,
+      detail: gateway.detail || '',
+      error: gateway.error || null,
+    },
+    modelCache: {
+      state: cacheState,
+      source: modelStatus.source,
+      hasCache: modelStatus.hasCache === true,
+      fresh: modelStatus.fresh === true,
+      stale: modelStatus.stale === true,
+      modelCount: modelStatus.modelCount || 0,
+      lastSuccessAt: modelStatus.lastSuccessAt || null,
+      nextRefreshAt: modelStatus.nextRefreshAt || null,
+      lastError: modelStatus.lastError || null,
+      refreshing: modelStatus.refreshing === true,
+    },
+    providerSync: {
+      state: syncState,
+      ...(latestSync || {}),
+    },
+    updateLock: {
+      state: updateLockState,
+      active: !!(activeLock && activeLock.active),
+      pid: activeLock && activeLock.pid ? activeLock.pid : undefined,
+      source: activeLock && activeLock.source ? activeLock.source : '',
+    },
+  };
+
+  let state = 'healthy';
+  let reasonCode = 'all-good';
+  if (components.updateLock.active || status.errorCode === 'hermes-update-in-progress') {
+    state = 'blocked';
+    reasonCode = 'update-in-progress';
+  } else if (cfg.mode === 'local' && localFound && !localFound.path) {
+    state = 'blocked';
+    reasonCode = 'hermes-not-found';
+  } else if (cfg.mode === 'local' && profileExists === false) {
+    state = 'blocked';
+    reasonCode = 'profile-missing';
+  } else if (!statusOk) {
+    state = 'blocked';
+    reasonCode = status.errorCode || 'status-failed';
+  } else if (components.gateway.state === 'blocked') {
+    state = 'blocked';
+    reasonCode = 'gateway-stopped';
+  } else if (!modelStatus.hasCache) {
+    state = 'degraded';
+    reasonCode = modelStatus.lastError ? 'model-cache-error' : 'model-cache-empty';
+  } else if (!modelStatus.fresh) {
+    state = 'degraded';
+    reasonCode = modelStatus.lastError ? 'model-cache-error' : 'model-cache-stale';
+  } else if (latestSync && latestSync.ok === false) {
+    state = 'degraded';
+    reasonCode = 'sync-failed';
+  }
+
+  const statusNext = status && status.cache && typeof status.cache.nextRefreshAt === 'number' ? status.cache.nextRefreshAt : null;
+  const refreshCandidates = [statusNext, modelStatus.nextRefreshAt].filter((n) => typeof n === 'number' && n > 0);
+  const nextRefreshAt = refreshCandidates.length ? Math.min.apply(null, refreshCandidates) : null;
+  const lastSuccessCandidates = [
+    statusOk && status.cache && status.cache.storedAt ? status.cache.storedAt : null,
+    modelStatus.lastSuccessAt || null,
+  ].filter((n) => typeof n === 'number' && n > 0);
+  const lastSuccessAt = lastSuccessCandidates.length ? Math.max.apply(null, lastSuccessCandidates) : null;
+  const lastError = statusOk ? (components.updateLock.active ? 'hermes-update-in-progress' : (modelStatus.lastError || (latestSync && !latestSync.ok ? latestSync.error : null))) : (status.errorCode || status.error || 'status-failed');
+  const hostLabel = resolveHostLabel(cfg);
+  const targetLabel = resolveTargetLabel(cfg, hostLabel);
+  return {
+    ok: true,
+    state,
+    reasonCode,
+    mode: cfg.mode,
+    hostLabel,
+    targetLabel,
+    generatedAt: new Date().toISOString(),
+    status: {
+      ok: statusOk,
+      mode: status.mode,
+      target: status.target,
+      output: status.output,
+      error: status.error || null,
+      errorCode: status.errorCode || null,
+      timings: status.timings || null,
+      cache: status.cache || null,
+    },
+    components,
+    timings: status.timings || null,
+    lastSuccessAt,
+    nextRefreshAt,
+    lastError: lastError || null,
+    updatedAt: Date.now(),
+  };
+}
+
 async function testConfig(params, request) {
   const operationId = createOperationId('test');
   const resolved = diagnosticConfig(params);
@@ -1978,6 +2158,9 @@ async function runDiagnostics(params, request) {
   if (probe.capabilitiesSummary) result.capabilitiesSummary = probe.capabilitiesSummary;
   if (probe.timings) result.timings = probe.timings;
   if (probe.updateLock) result.updateLock = probe.updateLock;
+  result.modelCache = Object.assign(modelCache.statusFor(cfg), {
+    refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),
+  });
   if (relatedSync) result.relatedSync = relatedSync;
   if (relatedSyncId) result.relatedSyncId = relatedSyncId;
   if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });
@@ -2084,6 +2267,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'testConfig') {
     testConfig(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
+      (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
+    return;
+  }
+  if (req.method === 'connectionHealth') {
+    connectionHealth(params, req).then((result) => reply({ jsonrpc: '2.0', id, result }),
       (e) => reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) }));
     return;
   }
