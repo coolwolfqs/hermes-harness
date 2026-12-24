@@ -2,10 +2,12 @@
 
 本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.20.0`**（上一稳定版 `1.19.0`）。
 
-## `1.20.0`（待发布）
+## `1.20.0`
 
-- 发布日期：待发布（M1–M4 开发完成，等待公开发布确认）
-- 平台验证：macOS（`npm run verify` 130/130 通过）、Linux `10.1.1.55`（`npm run verify:remote` 130/130 通过）、GitHub Actions 三平台 CI 全部通过（macOS / Windows / Linux，run `51548815647`）
+- 发布日期：2026-12-24
+- Git 标签：`v1.20.0`（提交 `6bc85fd`）
+- 市场发布：Release `c03b125486ff4b7568908a724`，审核通过 UTC `2026-12-24T13:58:04.459Z`（`approved` / `available`）
+- 平台验证：macOS（`npm run verify` 130/130 通过）、Linux `10.1.1.55`（`npm run verify:remote` 130/130 通过）、GitHub Actions 三平台 CI 全部通过（macOS / Windows / Linux，run `51548815647`）；MacBook Pro 市场副本已更新 `1.20.0` 并完成 `hermes_status` 冒烟，Dell Pro16 与 MacBook Air 离线待上线后更新
 - 主要变更：
   - **状态缓存恢复与统一健康度（M1）**：`node/status-cache.cjs` 升级为 v2 并兼容 v1 迁移，失败时保留 `lastSuccess` 快照；失败重试按 30 秒 → 60 秒 → 2 分钟 → 5 分钟封顶指数退避，更新锁保持 15 秒短 TTL；损坏、非法或超大缓存安全回退并可重写；`status` / `connectionHealth` 返回 `lastAttemptAt`、`lastSuccessAt`、`lastSuccess`、`failureCount`、`nextRetryAt`；`hermes_status` 工具附加精简 `health` 摘要且复用本次状态/模型缓存/同步结果，不额外启动 Hermes CLI；诊断报告新增 `statusCache` 摘要与状态恢复建议。
   - **供应商配置漂移检测与同步闭环（M2）**：本机模式只读检测 Hermes profile 与当前 Cindy 供应商在 `base_url`、模型清单、默认模型上的差异（按同步范围）；`connectionHealth.components.providerSync` 区分 `healthy / drift / skipped / unknown / degraded`，附差异类型与数量；发现漂移时健康度降级为 `provider-drift`，设置页显示“立即同步供应商配置”引导；诊断新增 `provider-drift` 建议；SSH/HTTP 保持 `unknown`，无供应商保持 `skipped`，同步后复检恢复健康。
