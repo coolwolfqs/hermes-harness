@@ -201,3 +201,33 @@ test('diagnostics report includes status cache recovery details and provider dri
   assert.match(text, /- \[warning\] provider-drift:/);
   assert.ok(!text.includes('old config text'));
 });
+
+test('diagnostics report includes health history summary and recurring failure guidance', () => {
+  const recent = [
+    { at: 1766550000000, state: 'blocked', reasonCode: 'gateway-stopped', failureCount: 3, lastError: 'token=health-secret' },
+    { at: 1766540000000, state: 'blocked', reasonCode: 'status-failed', failureCount: 2, lastError: '' },
+    { at: 1766530000000, state: 'blocked', reasonCode: 'profile-missing', failureCount: 0, lastError: '' },
+  ];
+  const suggestions = report.buildSuggestions({
+    ok: false,
+    mode: 'local',
+    healthHistory: { count: 3, blockedCount: 3, degradedCount: 0, unhealthyCount: 3, recent },
+    checks: [],
+  });
+  assert.ok(suggestions.some((s) => s.code === 'recurring-health-failure'));
+  const text = report.buildDiagnosticsReport(
+    { mode: 'local', profile: 'work', syncScope: 'url' },
+    {
+      ok: false, generatedAt: '2026-12-24T00:00:00.000Z', pluginVersion: '1.21.0', checks: [], suggestions,
+      healthHistory: {
+        count: 3, unhealthyCount: 3, blockedCount: 3, degradedCount: 0,
+        lastChangeAt: 1766550000000, lastState: 'blocked', lastReasonCode: 'gateway-stopped', recent,
+      },
+    },
+  );
+  assert.match(text, /healthHistory: entries=3 unhealthy=3 blocked=3 degraded=0 lastChangeAt=2025-12-24T/);
+  assert.match(text, /lastState=blocked lastReason=gateway-stopped/);
+  assert.match(text, /- 2025-12-24T.* state=blocked reason=gateway-stopped failures=3 error=token=\[REDACTED\]/);
+  assert.match(text, /- \[warning\] recurring-health-failure:/);
+  assert.ok(!text.includes('health-secret'));
+});

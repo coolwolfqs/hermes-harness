@@ -153,6 +153,8 @@ function buildSettingsHarness(options) {
 
   const initialConfig = Object.assign({}, baseConfig, (options && options.config) || {});
   const emptyCache = Object.assign({}, modelCache, { hasCache: false, hit: false, modelCount: 0, fresh: false, updatedAt: null });
+  let healthCallCount = 0;
+  let healthHistoryCleared = false;
 
   function responseFor(msg) {
     if (failTypes.has(msg.type)) return { type: msg.type + '-result', reqId: msg.reqId, ok: false, error: 'worker-failed' };
@@ -206,6 +208,14 @@ function buildSettingsHarness(options) {
         return { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: { ok: true, profile: 'cindy', backups: empty ? [] : [
           { name: '20261217-150000-000-abcdef.yaml', profile: 'cindy', size: 120, createdAt: now.getTime() },
         ] } };
+      case 'preview-backup':
+        if (options && options.previewBackup) return Object.assign({ type: 'preview-backup-result', reqId: msg.reqId }, options.previewBackup);
+        return { type: 'preview-backup-result', reqId: msg.reqId, ok: true, result: {
+          ok: true, name: msg.name, profile: msg.profile,
+          changed: true, lineEndingsOnly: false, added: 2, removed: 1, unchanged: 5,
+          preview: ['  model:', '- old_flag: true', '+ new_flag: true', '+ added: 1'],
+          previewTruncated: false, truncated: false,
+        } };
       case 'restore-backup':
         return { type: 'restore-backup-result', reqId: msg.reqId, ok: true, result: {
           ok: true, restored: msg.name, profile: msg.profile, safetyBackup: '20261217-150001-000-abcdef.yaml',
@@ -214,8 +224,11 @@ function buildSettingsHarness(options) {
         return { type: 'status-result', reqId: msg.reqId, ok: true, publish, status: {
           ok: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
         } };
-      case 'connection-health':
-        return { type: 'connection-health-result', reqId: msg.reqId, ok: true, health: (options && options.health) || {
+      case 'connection-health': {
+        healthCallCount += 1;
+        const custom = options && typeof options.healthResponseForCall === 'function'
+          ? options.healthResponseForCall(healthCallCount, msg) : null;
+        return { type: 'connection-health-result', reqId: msg.reqId, ok: true, health: custom || (options && options.health) || {
           ok: true, state: 'healthy', reasonCode: 'all-good', mode: 'local',
           hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
           components: {
@@ -229,6 +242,7 @@ function buildSettingsHarness(options) {
           lastSuccessAt: now.getTime(), nextRefreshAt: now.getTime() + 1800000, lastError: null,
           timings: { versionMs: 120, acpCheckMs: 260, totalMs: 270 },
         } };
+      }
       case 'discover-setup':
         return { type: 'discover-setup-result', reqId: msg.reqId, ok: true, result: {
           ok: true, ready: true, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · cindy',
@@ -299,6 +313,16 @@ function buildSettingsHarness(options) {
         ] } };
       case 'clear-diagnostics-history':
         return { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
+      case 'health-history':
+        if (healthHistoryCleared) return { type: 'health-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
+        if (options && options.healthHistory) return Object.assign({ type: 'health-history-result', reqId: msg.reqId }, options.healthHistory);
+        return { type: 'health-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: (options && Array.isArray(options.healthHistoryEntries)) ? options.healthHistoryEntries : [
+          { at: now.getTime() - 60000, state: 'degraded', reasonCode: 'provider-drift', mode: 'local', targetLabel: 'TestBook · cindy', failureCount: 0, lastError: 'provider-drift' },
+        ] } };
+      case 'clear-health-history':
+        if (options && options.clearHealthHistory) return Object.assign({ type: 'clear-health-history-result', reqId: msg.reqId }, options.clearHealthHistory);
+        healthHistoryCleared = true;
+        return { type: 'clear-health-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: [] } };
       default:
         return { type: msg.type + '-result', reqId: msg.reqId, ok: false, error: 'unknown' };
     }
@@ -310,6 +334,14 @@ function buildSettingsHarness(options) {
       requests.push(msg);
       const reply = responseFor(msg);
       postedResponses.push(reply);
+      const delay = msg.type === 'connection-health' && options && Array.isArray(options.healthDelayQueue) && options.healthDelayQueue.length
+        ? options.healthDelayQueue.shift() : 0;
+      if (delay > 0) {
+        setTimeout(() => {
+          if (typeof this.onmessage === 'function') this.onmessage({ data: reply });
+        }, delay);
+        return;
+      }
       queueMicrotask(() => {
         if (typeof this.onmessage === 'function') this.onmessage({ data: reply });
       });
@@ -317,8 +349,19 @@ function buildSettingsHarness(options) {
   }
   FakeBroadcastChannel.instances = [];
 
+  const documentListeners = {};
+  const windowListeners = {};
+  function addListener(map, type, fn) {
+    if (typeof fn !== 'function') return;
+    if (!map[type]) map[type] = [];
+    map[type].push(fn);
+  }
+  function dispatchListeners(map, type) {
+    for (const fn of map[type] || []) fn({ type });
+  }
   const document = {
     documentElement: { lang: '' },
+    visibilityState: 'visible',
     body,
     getElementById(id) { return elements[id] || null; },
     createElement(tag) {
@@ -327,6 +370,20 @@ function buildSettingsHarness(options) {
       return el;
     },
     execCommand() { return true; },
+    addEventListener(type, fn) { addListener(documentListeners, type, fn); },
+    removeEventListener(type, fn) {
+      if (!documentListeners[type]) return;
+      documentListeners[type] = documentListeners[type].filter((item) => item !== fn);
+    },
+    dispatch(type) { dispatchListeners(documentListeners, type); },
+  };
+  const window = {
+    addEventListener(type, fn) { addListener(windowListeners, type, fn); },
+    removeEventListener(type, fn) {
+      if (!windowListeners[type]) return;
+      windowListeners[type] = windowListeners[type].filter((item) => item !== fn);
+    },
+    dispatch(type) { dispatchListeners(windowListeners, type); },
   };
 
   const fetchCalls = [];
@@ -365,7 +422,7 @@ function buildSettingsHarness(options) {
   };
 
   const context = {
-    document, navigator, fetch, BroadcastChannel: FakeBroadcastChannel, Blob: FakeBlob, URL: URLMock,
+    document, window, navigator, fetch, BroadcastChannel: FakeBroadcastChannel, Blob: FakeBlob, URL: URLMock,
     console, setTimeout, clearTimeout, Date, JSON, Promise,
   };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8'), context, { filename: 'settings.js' });
@@ -380,7 +437,7 @@ function buildSettingsHarness(options) {
     throw new Error('timed out waiting for ' + (label || 'condition'));
   }
 
-  return { elements, requests, postedResponses, downloads, copied, blobs, fetchCalls, wait, waitFor, context };
+  return { elements, requests, postedResponses, downloads, copied, blobs, fetchCalls, wait, waitFor, context, document, window };
 }
 
 test('settings page initializes and performs provider, preview, probe and diagnostics actions', async () => {
@@ -498,13 +555,24 @@ test('settings page initializes and performs provider, preview, probe and diagno
 
   // Backup restore requires a second confirming click.
   const backupRow = h.elements['backup-list'].children[0];
-  const restoreBtn = backupRow.children.find((c) => c.tagName === 'BUTTON');
+  const backupButtons = backupRow.children.filter((c) => c.tagName === 'BUTTON');
+  assert.equal(backupButtons.length, 2);
+  const previewBtn = backupButtons[0];
+  const restoreBtn = backupButtons[1];
+  assert.equal(previewBtn.textContent, '预览差异');
+  await previewBtn.click();
+  assert.equal(h.elements['backup-preview'].hidden, false);
+  assert.match(h.elements['backup-preview'].textContent, /新增 2 行 · 删除 1 行 · 未变 5 行/);
+  assert.match(h.elements['backup-preview'].textContent, /\+ new_flag: true/);
+  assert.ok(requests.some((r) => r.type === 'preview-backup'));
   assert.ok(restoreBtn);
   await restoreBtn.click();
   assert.equal(restoreBtn.textContent, '确认恢复');
   assert.equal(requests.some((r) => r.type === 'restore-backup'), false);
+  const healthBeforeRestore = requests.filter((r) => r.type === 'connection-health').length;
   await restoreBtn.click();
   await waitFor(() => requests.some((r) => r.type === 'restore-backup'), 'restore request');
+  await waitFor(() => requests.filter((r) => r.type === 'connection-health').length > healthBeforeRestore, 'health refresh after restore');
   const restoreReq = requests.find((r) => r.type === 'restore-backup');
   assert.equal(restoreReq.name, '20261217-150000-000-abcdef.yaml');
   assert.equal(restoreReq.profile, 'cindy');
@@ -951,4 +1019,170 @@ test('settings page renders all four host locales without missing strings', asyn
       assert.ok(h.elements[id].textContent.trim().length > 0, locale + ' empty label for ' + id);
     }
   }
+});
+
+test('settings page renders health history and clears it, surfacing failures', async () => {
+  const entries = [
+    { at: Date.now() - 120000, state: 'blocked', reasonCode: 'gateway-stopped', mode: 'local', targetLabel: 'TestBook · cindy', failureCount: 2 },
+    { at: Date.now() - 60000, state: 'degraded', reasonCode: 'provider-drift', mode: 'local', targetLabel: 'TestBook · cindy', failureCount: 0 },
+  ];
+  const h = buildSettingsHarness({ healthHistoryEntries: entries });
+  const { elements, requests, waitFor } = h;
+  await waitFor(() => requests.some((r) => r.type === 'health-history'), 'history load');
+  await waitFor(() => elements['health-history'].hidden === false && elements['health-history'].textContent.includes('连续失败 2'), 'history rendered');
+  assert.match(elements['health-history'].textContent, /gateway-stopped/);
+  assert.match(elements['health-history'].textContent, /provider-drift/);
+  assert.match(elements['health-history'].textContent, /TestBook · cindy/);
+  await elements['clear-health-history-btn'].click();
+  await waitFor(() => requests.some((r) => r.type === 'clear-health-history'), 'clear request');
+  await waitFor(() => elements['health-history'].textContent.includes('暂无健康变化记录'), 'history empty after clear');
+  assert.match(elements['message'].textContent, /健康历史已清空/);
+
+  const fail = buildSettingsHarness({ fail: ['health-history', 'clear-health-history'] });
+  await fail.waitFor(() => fail.elements['health-history'].hidden === false && fail.elements['health-history'].getAttribute('data-tone') === 'error', 'history load failure');
+  assert.match(fail.elements['health-history'].textContent, /读取健康历史失败/);
+  await fail.elements['clear-health-history-btn'].click();
+  assert.equal(fail.elements['message'].getAttribute('data-tone'), 'error');
+  assert.match(fail.elements['message'].textContent, /清空健康历史失败/);
+});
+
+test('settings page exposes safe health actions and hides local-only actions in SSH mode', async () => {
+  const smoke = (state, reason, mode, actions, extraComponents) => ({
+    ok: true, state, reasonCode: reason, mode, hostLabel: 'TestBook', targetLabel: 'TestBook · work',
+    actions,
+    components: Object.assign({
+      hermes: { state: 'healthy', found: true },
+      profile: { state: 'healthy', exists: true, profile: 'work' },
+      gateway: { state: 'healthy', probeState: 'running', probed: true },
+      modelCache: { state: 'healthy', source: 'local', hasCache: true, fresh: true, modelCount: 2, lastError: null },
+      providerSync: { state: 'healthy', ok: true, providerId: 'acme' },
+      updateLock: { state: 'healthy', active: false },
+    }, extraComponents || {}),
+    lastSuccessAt: Date.now() - 60000, nextRefreshAt: Date.now() + 300000, lastError: null,
+  });
+  const blocked = buildSettingsHarness({
+    health: smoke('blocked', 'profile-missing', 'local', ['detect-setup', 'run-diagnostics'], { profile: { state: 'blocked', exists: false, profile: 'work' } }),
+  });
+  await blocked.waitFor(() => blocked.requests.some((r) => r.type === 'connection-health') && blocked.elements['health-state'].textContent === '不可用', 'blocked health');
+  assert.equal(blocked.elements['health-sync-btn'].hidden, true);
+  assert.equal(blocked.elements['health-refresh-models-btn'].hidden, true);
+  assert.equal(blocked.elements['health-detect-setup-btn'].hidden, false);
+  assert.equal(blocked.elements['health-diagnostics-btn'].hidden, false);
+  await blocked.elements['health-detect-setup-btn'].click();
+  assert.ok(blocked.requests.some((r) => r.type === 'discover-setup'));
+  await blocked.elements['health-diagnostics-btn'].click();
+  assert.ok(blocked.requests.some((r) => r.type === 'run-diagnostics'));
+
+  const stale = buildSettingsHarness({
+    health: smoke('degraded', 'model-cache-stale', 'ssh', ['refresh-models', 'run-diagnostics'], { modelCache: { state: 'degraded', source: 'ssh', hasCache: true, fresh: false, modelCount: 2, lastError: null } }),
+  });
+  await stale.waitFor(() => stale.requests.some((r) => r.type === 'connection-health') && stale.elements['health-state'].textContent === '需注意', 'stale ssh health');
+  assert.equal(stale.elements['health-sync-btn'].hidden, true);
+  assert.equal(stale.elements['health-detect-setup-btn'].hidden, true);
+  assert.equal(stale.elements['health-refresh-models-btn'].hidden, false);
+  assert.equal(stale.elements['health-diagnostics-btn'].hidden, false);
+  await stale.elements['health-refresh-models-btn'].click();
+  assert.ok(stale.requests.some((r) => r.type === 'refresh-model-catalog'));
+});
+
+test('settings page previews truncated backup diff and surfaces preview errors', async () => {
+  const h = buildSettingsHarness({
+    previewBackup: {
+      ok: true,
+      result: {
+        ok: true, name: '20261217-150000-000-abcdef.yaml', profile: 'cindy',
+        changed: true, lineEndingsOnly: false, added: 120, removed: 80, unchanged: 3,
+        preview: ['+ [REDACTED]', '- old: [REDACTED]'], previewTruncated: true, truncated: true,
+      },
+    },
+  });
+  const { elements, waitFor } = h;
+  await waitFor(() => elements['backup-list'].children.length === 1, 'backups loaded');
+  const previewBtn = elements['backup-list'].children[0].children.find((c) => c.tagName === 'BUTTON' && c.textContent === '预览差异');
+  assert.ok(previewBtn);
+  await previewBtn.click();
+  await waitFor(() => elements['backup-preview'].hidden === false, 'preview rendered');
+  assert.equal(elements['backup-preview'].getAttribute('data-tone'), 'success');
+  assert.match(elements['backup-preview'].textContent, /仅比较前 500 行/);
+  assert.match(elements['backup-preview'].textContent, /仅显示前 80 行/);
+  assert.match(elements['backup-preview'].textContent, /\+ \[REDACTED\]/);
+
+  const bad = buildSettingsHarness({
+    previewBackup: { ok: true, result: { ok: false, error: 'backup-not-found' } },
+  });
+  await bad.waitFor(() => bad.elements['backup-list'].children.length === 1, 'bad backups loaded');
+  const badPreviewBtn = bad.elements['backup-list'].children[0].children.find((c) => c.tagName === 'BUTTON' && c.textContent === '预览差异');
+  await badPreviewBtn.click();
+  await bad.waitFor(() => bad.elements['backup-preview'].hidden === false, 'error preview rendered');
+  assert.equal(bad.elements['backup-preview'].getAttribute('data-tone'), 'error');
+  assert.match(bad.elements['backup-preview'].textContent, /预览备份差异失败/);
+});
+
+test('settings page refreshes health on visibility/focus, dedupes in-flight requests and ignores stale responses', async () => {
+  const opts = {};
+  const h = buildSettingsHarness(opts);
+  await h.waitFor(() => h.requests.some((r) => r.type === 'connection-health') && h.elements['health-state'].textContent === '正常', 'initial health');
+  const initialCount = h.requests.filter((r) => r.type === 'connection-health').length;
+  h.document.visibilityState = 'hidden';
+  h.document.dispatch('visibilitychange');
+  await h.wait(30);
+  assert.equal(h.requests.filter((r) => r.type === 'connection-health').length, initialCount);
+  h.document.visibilityState = 'visible';
+  h.document.dispatch('visibilitychange');
+  await h.waitFor(() => h.requests.filter((r) => r.type === 'connection-health').length > initialCount, 'visible refresh');
+  await h.wait(20);
+  const afterVisible = h.requests.filter((r) => r.type === 'connection-health').length;
+  h.window.dispatch('focus');
+  await h.waitFor(() => h.requests.filter((r) => r.type === 'connection-health').length > afterVisible, 'focus refresh');
+
+  const opts2 = { healthDelayQueue: [] };
+  const h2 = buildSettingsHarness(opts2);
+  await h2.waitFor(() => h2.elements['health-state'].textContent === '正常', 'delayed initial health');
+  opts2.healthDelayQueue = [50];
+  const beforeFocus = h2.requests.filter((r) => r.type === 'connection-health').length;
+  h2.window.dispatch('focus');
+  h2.window.dispatch('focus');
+  assert.equal(h2.requests.filter((r) => r.type === 'connection-health').length, beforeFocus + 1, 'in-flight non-force refresh must be shared');
+  await h2.wait(80);
+  assert.equal(h2.requests.filter((r) => r.type === 'connection-health').length, beforeFocus + 1);
+
+  const makeHealth = (state, reason, extra) => Object.assign({
+    ok: true, state, reasonCode: reason, mode: 'local', hostLabel: 'TestBook', targetLabel: 'TestBook · work', actions: [],
+    components: {
+      hermes: { state: 'healthy', found: true },
+      profile: { state: 'healthy', exists: true, profile: 'work' },
+      gateway: { state: 'healthy', probeState: 'running', probed: true },
+      modelCache: { state: 'healthy', source: 'local', hasCache: true, fresh: true, modelCount: 2, lastError: null },
+      providerSync: { state: 'healthy', ok: true, providerId: 'acme' },
+      updateLock: { state: 'healthy', active: false },
+    },
+    lastSuccessAt: Date.now() - 1000, nextRefreshAt: Date.now() + 300000, lastError: null,
+  }, extra || {});
+  let phase = 0;
+  const opts3 = {
+    healthDelayQueue: [],
+    healthResponseForCall: (call) => {
+      if (phase === 0 || call === 1) return makeHealth('healthy', 'all-good');
+      if (call === 2) return makeHealth('degraded', 'provider-drift');
+      if (call === 3) return makeHealth('blocked', 'update-in-progress', { components: {
+        hermes: { state: 'healthy', found: true },
+        profile: { state: 'healthy', exists: true, profile: 'work' },
+        gateway: { state: 'unknown' },
+        modelCache: { state: 'healthy', source: 'local', hasCache: true, fresh: true, modelCount: 2 },
+        providerSync: { state: 'healthy', ok: true },
+        updateLock: { state: 'blocked', active: true },
+      } });
+      return makeHealth('healthy', 'all-good');
+    },
+  };
+  const h3 = buildSettingsHarness(opts3);
+  await h3.waitFor(() => h3.elements['health-state'].textContent === '正常', 'ordered initial health');
+  phase = 1;
+  opts3.healthDelayQueue = [80, 10];
+  await h3.elements['refresh-health-btn'].click();
+  await h3.wait(5);
+  await h3.elements['refresh-health-btn'].click();
+  await h3.waitFor(() => h3.elements['health-state'].textContent === '不可用', 'latest response rendered');
+  await h3.wait(110);
+  assert.equal(h3.elements['health-state'].textContent, '不可用', 'older response must not overwrite the newest health state');
 });

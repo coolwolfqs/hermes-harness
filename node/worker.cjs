@@ -17,11 +17,13 @@ const paths = require('./paths.cjs');
 const ssh = require('./ssh.cjs');
 const { redactSensitiveText, sanitizeCheck, buildSuggestions, buildDiagnosticsReport } = require('./diagnostics-report.cjs');
 const diagnosticsHistory = require('./diagnostics-history.cjs');
+const healthHistory = require('./health-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const statusCache = require('./status-cache.cjs');
 const configTransfer = require('./config-transfer.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
+const yamlDiff = require('./yaml-diff.cjs');
 const { errorResult, safeErrorMessage, createOperationId, toStructuredError } = require('./error-codes.cjs');
 const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
@@ -1463,6 +1465,35 @@ function listProfileBackups(params) {
   return Object.assign({ ok: true, profile }, listed.ok ? listed : { backups: [] }, listed.ok ? {} : { error: listed.error });
 }
 
+function previewProfileBackup(params) {
+  const cfg = readConfig();
+  const override = applyProfileOverride(cfg, params);
+  if (!override.ok) return override;
+  const profile = override.cfg.profile || 'default';
+  const name = params && typeof params.name === 'string' ? params.name.trim() : '';
+  const backup = yamlBackup.readBackup(profile, name);
+  if (!backup || !backup.ok) return { ok: false, error: (backup && backup.error) || 'backup-not-found' };
+  const file = profileConfigPath(profile);
+  let currentText = '';
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) return { ok: false, error: 'config-not-found' };
+    if (stat.size > 4 * 1024 * 1024) return { ok: false, error: 'config-too-large' };
+    currentText = fs.readFileSync(file, 'utf8');
+  } catch {
+    return { ok: false, error: 'config-not-found' };
+  }
+  const diff = yamlDiff.diffYaml(currentText, backup.text);
+  return Object.assign({
+    ok: true,
+    name: backup.name,
+    profile,
+    backupCreatedAt: backup.createdAt || 0,
+    backupSize: backup.size,
+    currentSize: Buffer.byteLength(currentText, 'utf8'),
+  }, diff);
+}
+
 async function performRestoreProfileBackup(params) {
   const cfg = readConfig();
   const override = applyProfileOverride(cfg, params);
@@ -2087,8 +2118,24 @@ async function connectionHealth(params, request) {
     : (status.errorCode || status.error || 'status-failed');
   const hostLabel = resolveHostLabel(cfg);
   const targetLabel = resolveTargetLabel(cfg, hostLabel);
+
+  const actions = [];
+  const addAction = (code) => { if (!actions.includes(code)) actions.push(code); };
+  if (cfg.mode === 'local' && (providerSync.state === 'drift' || providerSync.state === 'degraded' || reasonCode === 'sync-failed')) {
+    addAction('sync-provider');
+  }
+  if (reasonCode === 'model-cache-empty' || reasonCode === 'model-cache-stale' || reasonCode === 'model-cache-error'
+    || components.modelCache.state === 'blocked' || components.modelCache.state === 'degraded') {
+    addAction('refresh-models');
+  }
+  if (cfg.mode === 'local' && (reasonCode === 'hermes-not-found' || reasonCode === 'profile-missing')) {
+    addAction('detect-setup');
+  }
+  if (state !== 'healthy') addAction('run-diagnostics');
+
   const statusCacheMeta = status && status.cache ? status.cache : null;
-  return {
+  const updatedAt = Date.now();
+  const health = {
     ok: true,
     state,
     reasonCode,
@@ -2111,6 +2158,7 @@ async function connectionHealth(params, request) {
       lastSuccess: status && status.lastSuccess ? status.lastSuccess : null,
     },
     components,
+    actions,
     timings: status.timings || null,
     failureCount: status && Number.isInteger(status.failureCount) ? status.failureCount : 0,
     lastAttemptAt: statusCacheMeta && typeof statusCacheMeta.storedAt === 'number' ? statusCacheMeta.storedAt : null,
@@ -2119,8 +2167,33 @@ async function connectionHealth(params, request) {
     nextRetryAt: status && status.nextRetryAt ? status.nextRetryAt : null,
     lastSuccess: status && status.lastSuccess ? status.lastSuccess : null,
     lastError: lastError || null,
-    updatedAt: Date.now(),
+    updatedAt,
   };
+  try {
+    const recorded = healthHistory.recordHealth({
+      at: updatedAt,
+      state,
+      reasonCode,
+      mode: cfg.mode,
+      targetLabel,
+      failureCount: health.failureCount,
+      lastSuccessAt,
+      lastError: lastError || '',
+      components: {
+        hermes: components.hermes.state,
+        profile: components.profile.state,
+        gateway: components.gateway.state,
+        modelCache: components.modelCache.state,
+        providerSync: components.providerSync.state,
+        updateLock: components.updateLock.state,
+      },
+      driftKinds: providerSync.drift && Array.isArray(providerSync.drift.kinds) ? providerSync.drift.kinds : [],
+    });
+    health.history = recorded.summary;
+  } catch {
+    health.history = null;
+  }
+  return health;
 }
 
 async function testConfig(params, request) {
@@ -2375,6 +2448,10 @@ async function runDiagnostics(params, request) {
       defaultModelChanged: providerDrift.drift.defaultModelChanged,
     };
   }
+  const healthEntries = healthHistory.list();
+  if (healthEntries.length) {
+    result.healthHistory = Object.assign(healthHistory.summary(healthEntries), { recent: healthEntries.slice(0, 5) });
+  }
   if (relatedSync) result.relatedSync = relatedSync;
   if (relatedSyncId) result.relatedSyncId = relatedSyncId;
   if (!ok) result.structuredError = toStructuredError(result.error, result.error, { operationId });
@@ -2549,8 +2626,25 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     reply({ jsonrpc: '2.0', id, result: diagnosticsHistory.clear() });
     return;
   }
+  if (req.method === 'healthHistory') {
+    const entries = healthHistory.list();
+    reply({ jsonrpc: '2.0', id, result: { ok: true, entries, summary: healthHistory.summary(entries) } });
+    return;
+  }
+  if (req.method === 'clearHealthHistory') {
+    reply({ jsonrpc: '2.0', id, result: healthHistory.clear() });
+    return;
+  }
   if (req.method === 'listBackups') {
     reply({ jsonrpc: '2.0', id, result: listProfileBackups(params) });
+    return;
+  }
+  if (req.method === 'previewRestoreBackup') {
+    try {
+      reply({ jsonrpc: '2.0', id, result: previewProfileBackup(params) });
+    } catch (e) {
+      reply({ jsonrpc: '2.0', id, result: errorResult('worker-failed', e) });
+    }
     return;
   }
   if (req.method === 'restoreBackup') {

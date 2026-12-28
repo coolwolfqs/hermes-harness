@@ -2,6 +2,19 @@
 
 本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.20.0`**（上一稳定版 `1.19.0`）。
 
+## `1.21.0`（开发完成，待用户确认升版发布）
+
+- 状态：本地开发、测试与文档已完成（2026-12-28）；`package.json` / `ghost.json` 仍为 `1.20.0`，未提审、未打标签、未发布
+- 主要变更：
+  - **健康历史与趋势（M1）**：新增 `node/health-history.cjs` 与 `health-history.json`（最近 20 条、连续相同状态去重、原子写入 0600、损坏/超大安全回退、文本脱敏）；`connectionHealth` 记录变化并返回 `history` 摘要，新增 `healthHistory` / `clearHealthHistory` RPC 与主页面转发；`runDiagnostics` 附带 `healthHistory`（摘要 + 最近条目），最近 5 条中至少 3 条 blocked 时生成 `recurring-health-failure` 建议；`hermes_status.health` 摘要包含历史计数与最近变化；设置页新增健康历史列表与清空按钮。
+  - **健康安全动作与界面引导（M2）**：`connectionHealth.actions` 按状态返回有序去重的安全动作（`sync-provider` / `refresh-models` / `detect-setup` / `run-diagnostics`）；SSH/HTTP 不返回本机探测与写入动作，更新锁仅提供体检；`hermes_status.health` 附带 `actions`；设置页按动作显示同步、刷新模型、重新探测本机和体检按钮，并复用现有维护逻辑。
+  - **备份恢复预览与状态同步（M3）**：新增 `node/yaml-diff.cjs` 有界行级差异（先比较前 500 行、最多显示前 80 行变更、CRLF 归一化、每行脱敏）；worker 新增只读 `previewRestoreBackup`，主页面转发 `preview-backup`；设置页新增备份“预览差异”、变更统计与截断提示，恢复仍需二次确认，恢复后刷新备份列表、健康度和同步预览。
+  - **页面健康生命周期与工程收口（M4）**：设置页在页面可见/窗口聚焦时静默刷新健康度（隐藏页面不请求），非强制请求复用在途任务，序号保护确保旧响应不覆盖新结果；维护操作完成后刷新健康度；更新四份 README、本规划文档与测试，全量测试 140 项。
+- 验证结果：
+  - macOS 本机 `npm run verify`：**140/140** 通过，`release-check OK: hermes-harness@1.20.0`
+  - Linux `10.1.1.55` `npm run verify:remote -- root@10.1.1.55`：**140/140** 通过
+  - `npm run stage`：通过（52 files）；三平台 CI 待提交/推送后触发
+
 ## `1.20.0`
 
 - 发布日期：2026-12-24

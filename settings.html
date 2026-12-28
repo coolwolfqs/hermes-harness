@@ -108,6 +108,18 @@
     <div class="actions">
       <button id="refresh-health-btn" type="button"></button>
       <button id="health-sync-btn" type="button" hidden></button>
+      <button id="health-refresh-models-btn" type="button" hidden></button>
+      <button id="health-detect-setup-btn" type="button" hidden></button>
+      <button id="health-diagnostics-btn" type="button" hidden></button>
+    </div>
+  </div>
+
+  <div class="section" id="health-history-section">
+    <div class="section-title" id="health-history-title"></div>
+    <p class="help" id="health-history-help"></p>
+    <pre class="help mono preview" id="health-history" hidden></pre>
+    <div class="actions">
+      <button id="clear-health-history-btn" type="button"></button>
     </div>
   </div>
 
@@ -296,6 +308,7 @@
       <button id="load-backups-btn" type="button"></button>
     </div>
     <div class="help backup-list" id="backup-list"></div>
+    <pre class="help mono preview" id="backup-preview" hidden></pre>
   </div>
 
   <div class="section">

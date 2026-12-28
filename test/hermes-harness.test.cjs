@@ -497,6 +497,7 @@ test('worker connection health aggregates components and reflects update-lock de
     assert.equal(blocked.result.components.hermes.errorCode, 'hermes-update-in-progress');
     assert.equal(blocked.result.components.updateLock.state, 'blocked');
     assert.equal(blocked.result.components.updateLock.active, true);
+    assert.deepEqual(blocked.result.actions, ['run-diagnostics']);
     assert.equal(blocked.result.lastError, 'hermes-update-in-progress');
   } finally {
     worker.stop();
@@ -1620,6 +1621,8 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
               hostLabel: 'MyHost', targetLabel: 'MyHost · work', generatedAt: '2026-12-24T00:00:00.000Z',
               failureCount: 1, lastAttemptAt: 1766550000000, lastSuccessAt: 1766540000000,
               nextRefreshAt: 1766550300000, nextRetryAt: 1766550030000, lastError: 'provider-drift',
+              actions: ['sync-provider', 'run-diagnostics'],
+              history: { count: 3, lastChangeAt: 1766550000000, lastState: 'degraded', lastReasonCode: 'provider-drift', lastFailureCount: 1, blockedCount: 1, degradedCount: 2, unhealthyCount: 3 },
               components: {
                 hermes: { state: 'healthy', found: true, source: 'configured', failureCount: 1, lastSuccessAt: 1766540000000, nextRetryAt: 1766550030000 },
                 profile: { state: 'healthy', exists: true, profile: 'work' },
@@ -1694,6 +1697,10 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
   assert.equal(toolResult.result.health.nextRetryAt, 1766550030000);
   assert.equal(toolResult.result.health.components.providerSync.state, 'drift');
   assert.deepEqual(toolResult.result.health.components.providerSync.drift.kinds, ['baseUrl', 'models']);
+  assert.deepEqual(toolResult.result.health.actions, ['sync-provider', 'run-diagnostics']);
+  assert.equal(toolResult.result.health.history.count, 3);
+  assert.equal(toolResult.result.health.history.lastState, 'degraded');
+  assert.equal(toolResult.result.health.history.blockedCount, 1);
   assert.equal(toolResult.result.health.components.providerSync.drift.models.added, 1);
   assert.equal(toolResult.result.health.lastSuccess.version, 'v1.2.3');
   assert.equal(toolResult.result.health.lastSuccess.output, undefined);
@@ -3550,6 +3557,7 @@ process.exit(0);
     assert.equal(drift.result.components.providerSync.drift.baseUrlChanged, true);
     assert.deepEqual(drift.result.components.providerSync.drift.models, { added: 1, removed: 1 });
     assert.equal(drift.result.components.providerSync.drift.defaultModelChanged, true);
+    assert.deepEqual(drift.result.actions, ['sync-provider', 'run-diagnostics']);
     assert.ok(!JSON.stringify(drift.result).includes('old-model'));
     assert.ok(!JSON.stringify(drift.result).includes('https://old.example/v1'));
     assert.equal(fs.readFileSync(profileFile, 'utf8'), original, 'drift detection must be read-only');
@@ -3568,6 +3576,7 @@ process.exit(0);
     assert.equal(healthy.result.components.providerSync.state, 'healthy');
     assert.equal(healthy.result.components.providerSync.drift, undefined);
     assert.equal(healthy.result.components.providerSync.lastSync.ok, true);
+    assert.deepEqual(healthy.result.actions, []);
   } finally {
     worker.stop();
   }
@@ -3662,6 +3671,137 @@ test('worker exports redacted config and previews imports with warnings and stru
     assert.equal(bad.result.structuredError.code, 'invalid-config-file');
     assert.ok(bad.result.suggestions.some((s) => s.code === 'config-import-fix'));
     assert.equal(fs.readFileSync(settings, 'utf8').includes('bridge.example'), false, 'preview must not modify saved settings');
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker records health history transitions, exposes safe actions and clears history', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(path.join(home, '.hermes', 'profiles', 'work'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.hermes', 'profiles', 'work', 'config.yaml'), 'model:\n  provider: acme\n');
+  const flag = path.join(dir, 'fail.flag');
+  const bin = path.join(dir, 'hermes-actions');
+  const script = `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (fs.existsSync(${JSON.stringify(flag)})) { console.error('simulated cli failure'); process.exit(1); }
+if (args.includes('--version')) { console.log('Hermes Agent v1.2.3'); process.exit(0); }
+if (args.includes('--check')) { console.log('Hermes ACP check OK'); process.exit(0); }
+if (args.includes('status')) { console.log('Gateway: running'); process.exit(0); }
+process.exit(0);
+`;
+  const binPath = writeExecutable(bin, script);
+  const settings = path.join(dir, 'settings.json');
+  const healthFile = path.join(dir, 'health-history.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: binPath });
+  assert.equal(cfg.ok, true);
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const modelCache = require('../node/model-cache.cjs');
+  modelCache.recordSuccess(cfg.config, [{ id: 'custom:acme:m1', name: 'm1' }], { modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings,
+    HERMES_HARNESS_HEALTH_HISTORY: healthFile,
+  });
+  try {
+    const healthy = await worker.call('connectionHealth', { config: cfg.config });
+    assert.equal(healthy.result.state, 'healthy');
+    assert.deepEqual(healthy.result.actions, []);
+    assert.equal(healthy.result.history.count, 1);
+    assert.equal(healthy.result.history.lastState, 'healthy');
+
+    const repeated = await worker.call('connectionHealth', { config: cfg.config });
+    assert.equal(repeated.result.history.count, 1, 'identical health state must not append duplicate history');
+    let entries = (await worker.call('healthHistory', {})).result.entries;
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].state, 'healthy');
+
+    fs.writeFileSync(flag, '1');
+    const failed = await worker.call('connectionHealth', { config: cfg.config, refresh: true });
+    assert.equal(failed.result.state, 'blocked');
+    assert.ok(failed.result.actions.includes('run-diagnostics'));
+    assert.equal(failed.result.actions.includes('detect-setup'), false);
+    assert.equal(failed.result.history.count, 2);
+    assert.equal(failed.result.history.lastState, 'blocked');
+    const failedCached = await worker.call('connectionHealth', { config: cfg.config });
+    assert.equal(failedCached.result.history.count, 2, 'cached failure state must not add duplicate history');
+
+    const missing = await worker.call('connectionHealth', { config: Object.assign({}, cfg.config, { profile: 'ghost' }) });
+    assert.equal(missing.result.state, 'blocked');
+    assert.equal(missing.result.reasonCode, 'profile-missing');
+    assert.deepEqual(missing.result.actions, ['detect-setup', 'run-diagnostics']);
+    assert.equal(missing.result.history.count, 3);
+
+    fs.unlinkSync(flag);
+    modelCache.recordSuccess(cfg.config, [{ id: 'custom:acme:m1', name: 'm1' }], {
+      modelCacheFile: path.join(dir, 'model-cache.json'), now: Date.now() - 31 * 60 * 1000,
+    });
+    const stale = await worker.call('connectionHealth', { config: cfg.config, refresh: true });
+    assert.equal(stale.result.state, 'degraded');
+    assert.equal(stale.result.reasonCode, 'model-cache-stale');
+    assert.ok(stale.result.actions.includes('refresh-models'));
+    assert.ok(stale.result.actions.includes('run-diagnostics'));
+    assert.equal(stale.result.history.count, 4);
+
+    const diag = await worker.call('runDiagnostics', {});
+    assert.ok(diag.result.healthHistory);
+    assert.ok(diag.result.healthHistory.count >= 4);
+    assert.ok(Array.isArray(diag.result.healthHistory.recent));
+    assert.match(diag.result.report, /healthHistory: entries=\d+/);
+    assert.match(diag.result.report, /state=blocked/);
+
+    const cleared = await worker.call('clearHealthHistory', {});
+    assert.equal(cleared.result.ok, true);
+    assert.deepEqual(cleared.result.entries, []);
+    entries = (await worker.call('healthHistory', {})).result.entries;
+    assert.deepEqual(entries, []);
+    assert.equal(fs.existsSync(healthFile), true);
+  } finally {
+    worker.stop();
+  }
+});
+
+test('worker previews backup restore diff read-only and rejects invalid backups', async () => {
+  const dir = tempDir();
+  const home = path.join(dir, 'home');
+  const profileDir = path.join(home, '.hermes', 'profiles', 'work');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileFile = path.join(profileDir, 'config.yaml');
+  const current = 'model:\n  provider: acme\n  base_url: https://old.example/v1\n  api_key: old-secret-value\n';
+  fs.writeFileSync(profileFile, current);
+  const dataDir = path.join(dir, 'plugin-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const yamlBackup = require('../node/yaml-backup.cjs');
+  const backupText = 'model:\n  provider: acme\n  base_url: https://new.example/v1\n  api_key: new-secret-value\n  added: 1\n';
+  const backup = yamlBackup.createBackup('work', backupText, { dataDir });
+  assert.equal(backup.ok, true);
+  const settings = path.join(dir, 'settings.json');
+  const cfg = config.validateConfig({ mode: 'local', profile: 'work', hermesPath: '' });
+  config.writeConfig(cfg.config, { settingsFile: settings });
+  const worker = spawnWorker({
+    HOME: home, HERMES_HARNESS_SETTINGS: settings, HERMES_HARNESS_DATA_DIR: dataDir,
+  });
+  try {
+    const preview = await worker.call('previewRestoreBackup', { name: backup.name, profile: 'work' });
+    assert.equal(preview.result.ok, true);
+    assert.equal(preview.result.changed, true);
+    assert.equal(preview.result.added, 3);
+    assert.equal(preview.result.removed, 2);
+    assert.ok(Array.isArray(preview.result.preview));
+    assert.ok(preview.result.preview.some((line) => line.startsWith('+')));
+    assert.ok(preview.result.preview.some((line) => line.startsWith('-')));
+    const text = preview.result.preview.join('\n');
+    assert.ok(!text.includes('old-secret-value'));
+    assert.ok(!text.includes('new-secret-value'));
+    assert.equal(fs.readFileSync(profileFile, 'utf8'), current, 'preview must not modify profile config');
+
+    const invalid = await worker.call('previewRestoreBackup', { name: '../bad.yaml', profile: 'work' });
+    assert.equal(invalid.result.ok, false);
+    assert.equal(invalid.result.error, 'invalid-backup');
+    const missing = await worker.call('previewRestoreBackup', { name: '20990101-000000-000-abcdef.yaml', profile: 'work' });
+    assert.equal(missing.result.ok, false);
+    assert.equal(missing.result.error, 'backup-not-found');
   } finally {
     worker.stop();
   }

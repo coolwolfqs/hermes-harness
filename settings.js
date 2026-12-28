@@ -83,6 +83,12 @@
       healthDriftDefault: '默认模型',
       healthNextRetry: '下次重试',
       healthFailures: '连续失败',
+      healthHistoryTitle: '健康变化记录',
+      healthHistoryHelp: '记录最近 20 次健康状态变化（连续相同状态不重复追加）；仅保存脱敏摘要，不含 Token 或配置文件内容。',
+      healthHistoryEmpty: '暂无健康变化记录。',
+      healthHistoryLoadFailed: '读取健康历史失败',
+      healthHistoryCleared: '健康历史已清空。',
+      healthHistoryClearFailed: '清空健康历史失败',
       transferTitle: '配置导出与导入（不含密钥）',
       transferHelp: '导出或导入非密钥连接配置（profile、路径、SSH、HTTP 地址、同步范围等）。不会包含 API Token 或任何密钥；明文 HTTP 导入后仍需重新确认风险。',
       exportConfig: '导出配置',
@@ -242,6 +248,14 @@
       backupTitle: '配置备份',
       backupHelp: '每次同步修改 Hermes profile 的 config.yaml 前会自动保存最近 10 份备份；恢复前会再次备份当前配置。',
       backupsEmpty: '暂无配置备份。',
+      previewDiff: '预览差异',
+      previewingDiff: '读取差异…',
+      previewDiffFailed: '预览备份差异失败',
+      backupPreviewUnchanged: '备份与当前配置一致。',
+      backupPreviewLineEndingsOnly: '仅换行符不同，内容一致。',
+      backupPreviewTruncated: '备份或当前配置行数较多，仅比较前 500 行。',
+      backupPreviewPreviewTruncated: '差异过多，仅显示前 80 行。',
+      backupPreviewStats: function (added, removed, unchanged) { return '变更统计：新增 ' + added + ' 行 · 删除 ' + removed + ' 行 · 未变 ' + unchanged + ' 行'; },
       backupsLoad: '刷新备份列表',
       backupsLoadFailed: '读取配置备份失败。',
       restore: '恢复',
@@ -291,6 +305,7 @@
         'cindy-provider-unconfigured': 'Cindy 尚未配置自定义供应商，因此跳过供应商同步；如果由 Hermes 自己管理模型，这是正常状态。',
         'model-cache-stale': '模型缓存已过期或上次刷新失败；可在维护操作中刷新模型列表。',
         'provider-drift': 'Hermes profile 的供应商配置与 Cindy 当前供应商不一致；请点击“立即同步”。',
+        'recurring-health-failure': '最近健康检查多次不可用；请查看健康变化记录，解决反复出现的问题后再试。',
         'config-import-fix': '请检查配置文件格式、版本和大小，修正后重新导入。',
         'fix-config': '检查设置项格式后重新保存。',
         'generic-check': '按失败检查项提示修复后重新运行体检。'
@@ -384,6 +399,12 @@
       healthDriftDefault: 'default model',
       healthNextRetry: 'Next retry',
       healthFailures: 'Failures',
+      healthHistoryTitle: 'Health history',
+      healthHistoryHelp: 'Records the latest 20 health changes (identical consecutive states are not repeated); only redacted summaries are stored, never tokens or profile config contents.',
+      healthHistoryEmpty: 'No health changes recorded yet.',
+      healthHistoryLoadFailed: 'Could not load health history',
+      healthHistoryCleared: 'Health history cleared.',
+      healthHistoryClearFailed: 'Could not clear health history',
       transferTitle: 'Config export and import (no secrets)',
       transferHelp: 'Export or import non-secret connection settings (profile, paths, SSH, HTTP address, sync scope and more). API tokens and secrets are never included; imported plaintext HTTP still requires risk confirmation.',
       exportConfig: 'Export config',
@@ -543,6 +564,14 @@
       backupTitle: 'Config backups',
       backupHelp: 'Before each sync modifies the Hermes profile config.yaml, the last 10 backups are kept automatically; restoring also backs up the current config first.',
       backupsEmpty: 'No config backups yet.',
+      previewDiff: 'Preview diff',
+      previewingDiff: 'Loading diff…',
+      previewDiffFailed: 'Could not preview backup diff',
+      backupPreviewUnchanged: 'The backup matches the current config.',
+      backupPreviewLineEndingsOnly: 'Only line endings differ; content matches.',
+      backupPreviewTruncated: 'The backup or current config is large; only the first 500 lines were compared.',
+      backupPreviewPreviewTruncated: 'The diff is large; showing only the first 80 lines.',
+      backupPreviewStats: function (added, removed, unchanged) { return 'Changes: +' + added + ' lines · -' + removed + ' lines · ' + unchanged + ' unchanged'; },
       backupsLoad: 'Refresh backups',
       backupsLoadFailed: 'Could not load config backups.',
       restore: 'Restore',
@@ -592,6 +621,7 @@
         'cindy-provider-unconfigured': 'No Cindy custom provider is configured, so provider sync is skipped; this is normal when Hermes manages its own models.',
         'model-cache-stale': 'The model cache is stale or its last refresh failed; refresh models from maintenance actions.',
         'provider-drift': 'Hermes profile provider settings differ from the current Cindy provider; click Sync now.',
+        'recurring-health-failure': 'Health checks repeatedly reported blocked; review the health history and resolve the recurring cause before retrying.',
         'config-import-fix': 'Check the config file format, version and size, then try importing again.',
         'fix-config': 'Fix the profile name or settings values and save again.',
         'generic-check': 'Resolve the failed checks and run diagnostics again.'
@@ -685,6 +715,12 @@
       healthDriftDefault: 'デフォルトモデル',
       healthNextRetry: '次回再試行',
       healthFailures: '連続失敗',
+      healthHistoryTitle: 'ヘルス変化の履歴',
+      healthHistoryHelp: '直近 20 回のヘルス状態の変化を記録します（連続する同じ状態は重複追加しません）。マスク済みの要約のみ保存し、Token やプロファイル設定の内容は含めません。',
+      healthHistoryEmpty: 'ヘルス変化の記録はまだありません。',
+      healthHistoryLoadFailed: 'ヘルス履歴を読み込めませんでした',
+      healthHistoryCleared: 'ヘルス履歴を消去しました。',
+      healthHistoryClearFailed: 'ヘルス履歴の消去に失敗しました',
       transferTitle: '設定のエクスポート / インポート（秘密情報なし）',
       transferHelp: '秘密情報を含まない接続設定（profile、パス、SSH、HTTP アドレス、同期範囲など）をエクスポート / インポートします。API Token や秘密鍵は含まれません。平文 HTTP をインポートした場合は改めてリスク確認が必要です。',
       exportConfig: '設定をエクスポート',
@@ -844,6 +880,14 @@
       backupTitle: '設定バックアップ',
       backupHelp: '同期で Hermes プロファイルの config.yaml を変更する前に、直近 10 件のバックアップを自動作成します。復元前にも現在の設定をバックアップします。',
       backupsEmpty: '設定バックアップはまだありません。',
+      previewDiff: '差分をプレビュー',
+      previewingDiff: '差分を読み込み中…',
+      previewDiffFailed: 'バックアップ差分のプレビューに失敗しました',
+      backupPreviewUnchanged: 'バックアップは現在の設定と同じです。',
+      backupPreviewLineEndingsOnly: '改行コードのみが異なり、内容は同じです。',
+      backupPreviewTruncated: 'バックアップまたは現在の設定の行数が多いため、先頭 500 行のみ比較しました。',
+      backupPreviewPreviewTruncated: '差分が多いため、先頭 80 行のみ表示しています。',
+      backupPreviewStats: function (added, removed, unchanged) { return '変更: +' + added + ' 行 / -' + removed + ' 行 / 未変更 ' + unchanged + ' 行'; },
       backupsLoad: 'バックアップ一覧を更新',
       backupsLoadFailed: '設定バックアップを読み込めませんでした。',
       restore: '復元',
@@ -893,6 +937,7 @@
         'cindy-provider-unconfigured': 'Cindy のカスタムプロバイダーが未設定のためプロバイダー同期をスキップしました。Hermes 側でモデルを管理している場合は正常です。',
         'model-cache-stale': 'モデルキャッシュが古いか前回の更新に失敗しました。保守操作からモデル一覧を更新してください。',
         'provider-drift': 'Hermes profile のプロバイダー設定が Cindy の現在のプロバイダーと一致しません。「今すぐ同期」をクリックしてください。',
+        'recurring-health-failure': '直近のヘルス確認でブロック状態が繰り返されています。履歴を確認して原因を解決してから再試行してください。',
         'config-import-fix': '設定ファイルの形式・バージョン・サイズを確認してから再インポートしてください。',
         'fix-config': '設定値の形式を確認して再保存してください。',
         'generic-check': '失敗したチェック項目を修復してから診断を再実行してください。'
@@ -986,6 +1031,12 @@
       healthDriftDefault: '기본 모델',
       healthNextRetry: '다음 재시도',
       healthFailures: '연속 실패',
+      healthHistoryTitle: '상태 변경 기록',
+      healthHistoryHelp: '최근 20회 상태 변경을 기록합니다(연속으로 동일한 상태는 중복 추가하지 않음). 마스킹된 요약만 저장하며 Token이나 profile 설정 내용은 포함하지 않습니다.',
+      healthHistoryEmpty: '아직 상태 변경 기록이 없습니다.',
+      healthHistoryLoadFailed: '상태 기록을 읽지 못했습니다',
+      healthHistoryCleared: '상태 기록을 지웠습니다.',
+      healthHistoryClearFailed: '상태 기록을 지우지 못했습니다',
       transferTitle: '설정 내보내기/가져오기(비밀 정보 없음)',
       transferHelp: '비밀이 아닌 연결 설정(profile, 경로, SSH, HTTP 주소, 동기화 범위 등)을 내보내거나 가져옵니다. API Token이나 비밀은 포함되지 않으며, 평문 HTTP를 가져온 경우 위험 확인을 다시 해야 합니다.',
       exportConfig: '설정 내보내기',
@@ -1145,6 +1196,14 @@
       backupTitle: '설정 백업',
       backupHelp: '동기화가 Hermes 프로필의 config.yaml을 수정하기 전에 최근 10개 백업을 자동 보관하며, 복원 전에도 현재 설정을 백업합니다.',
       backupsEmpty: '설정 백업이 없습니다.',
+      previewDiff: '차이 미리보기',
+      previewingDiff: '차이 읽는 중…',
+      previewDiffFailed: '백업 차이 미리보기 실패',
+      backupPreviewUnchanged: '백업이 현재 설정과 동일합니다.',
+      backupPreviewLineEndingsOnly: '줄바꿈만 다르고 내용은 동일합니다.',
+      backupPreviewTruncated: '백업 또는 현재 설정의 줄 수가 많아 처음 500줄만 비교했습니다.',
+      backupPreviewPreviewTruncated: '차이가 많아 처음 80줄만 표시합니다.',
+      backupPreviewStats: function (added, removed, unchanged) { return '변경: +' + added + '줄 · -' + removed + '줄 · 변경 없음 ' + unchanged + '줄'; },
       backupsLoad: '백업 목록 새로고침',
       backupsLoadFailed: '설정 백업을 읽지 못했습니다.',
       restore: '복원',
@@ -1194,6 +1253,7 @@
         'cindy-provider-unconfigured': 'Cindy 사용자 지정 공급자가 설정되지 않아 공급자 동기화를 건너뛰었습니다. Hermes가 모델을 직접 관리하면 정상입니다.',
         'model-cache-stale': '모델 캐시가 오래되었거나 마지막 새로고침이 실패했습니다. 유지관리 작업에서 모델 목록을 새로고침하세요.',
         'provider-drift': 'Hermes profile 공급자 설정이 Cindy의 현재 공급자와 다릅니다. 지금 동기화를 클릭하세요.',
+        'recurring-health-failure': '최근 상태 확인에서 차단 상태가 반복되었습니다. 기록을 확인해 반복 원인을 해결한 뒤 다시 시도하세요.',
         'config-import-fix': '설정 파일의 형식, 버전, 크기를 확인한 후 다시 가져오세요.',
         'fix-config': '설정 값 형식을 확인한 뒤 다시 저장하세요.',
         'generic-check': '실패한 검사 항목을 수정한 뒤 진단을 다시 실행하세요.'
@@ -1250,6 +1310,12 @@
     $('health-help').textContent = t.healthHelp;
     $('refresh-health-btn').textContent = t.refreshHealth;
     $('health-sync-btn').textContent = t.healthSyncNow;
+    $('health-refresh-models-btn').textContent = t.refreshModels;
+    $('health-detect-setup-btn').textContent = t.detectSetup;
+    $('health-diagnostics-btn').textContent = t.diagnosticsButton;
+    $('health-history-title').textContent = t.healthHistoryTitle;
+    $('health-history-help').textContent = t.healthHistoryHelp;
+    $('clear-health-history-btn').textContent = t.clearHistory;
     $('transfer-title').textContent = t.transferTitle;
     $('transfer-help').textContent = t.transferHelp;
     $('export-config-btn').textContent = t.exportConfig;
@@ -1695,6 +1761,27 @@
         var label = document.createElement('span');
         var when = b.createdAt ? new Date(b.createdAt).toLocaleString() : '';
         label.textContent = (b.name || '') + (b.size ? ' · ' + b.size + ' B' : '') + (when ? ' · ' + when : '');
+        var previewBtn = document.createElement('button');
+        previewBtn.type = 'button';
+        previewBtn.textContent = t.previewDiff;
+        previewBtn.addEventListener('click', async function () {
+          var originalText = previewBtn.textContent;
+          previewBtn.disabled = true;
+          previewBtn.textContent = t.previewingDiff;
+          try {
+            var res = await request('preview-backup', {
+              name: b.name,
+              profile: $('profile').value.trim(),
+            }, 15000);
+            if (res.ok && res.result) renderBackupPreview(res.result);
+            else renderBackupPreview({ ok: false, error: res.error || 'worker-failed' });
+          } catch (e) {
+            renderBackupPreview({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'worker-failed' });
+          } finally {
+            previewBtn.disabled = false;
+            previewBtn.textContent = originalText;
+          }
+        });
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = t.restore;
@@ -1714,6 +1801,8 @@
             if (res.ok && res.result && res.result.ok) {
               setMessage(t.restoreDone, 'success');
               loadBackups();
+              loadConnectionHealth(false);
+              $('sync-preview-btn').click();
             } else {
               setMessage(t.restoreFailed + ((res.result && res.result.error) || res.error ? ': ' + errorText((res.result && res.result.error) || res.error) : ''), 'error');
             }
@@ -1726,13 +1815,42 @@
           }
         });
         row.appendChild(label);
+        row.appendChild(previewBtn);
         row.appendChild(btn);
         container.appendChild(row);
       })(backups[i]);
     }
   }
 
+  function renderBackupPreview(result) {
+    var el = $('backup-preview');
+    if (!el) return;
+    el.hidden = false;
+    if (!result || result.ok === false) {
+      el.setAttribute('data-tone', 'error');
+      el.textContent = t.previewDiffFailed + (result && result.error ? ': ' + errorText(result.error) : '');
+      return;
+    }
+    var lines = [t.previewDiff + ': ' + (result.name || '')];
+    if (result.truncated) lines.push(t.backupPreviewTruncated);
+    if (result.lineEndingsOnly && !(Array.isArray(result.preview) && result.preview.length)) {
+      lines.push(t.backupPreviewLineEndingsOnly);
+    } else if (result.changed === false) {
+      lines.push(t.backupPreviewUnchanged);
+    } else {
+      lines.push(t.backupPreviewStats(result.added || 0, result.removed || 0, result.unchanged || 0));
+      if (result.previewTruncated) lines.push(t.backupPreviewPreviewTruncated);
+      var preview = Array.isArray(result.preview) ? result.preview : [];
+      for (var i = 0; i < preview.length; i++) lines.push(String(preview[i]));
+      if (!preview.length) lines.push(t.backupPreviewUnchanged);
+    }
+    el.setAttribute('data-tone', 'success');
+    el.textContent = lines.join('\n');
+  }
+
   async function loadBackups() {
+    var previewEl = $('backup-preview');
+    if (previewEl) { previewEl.hidden = true; previewEl.textContent = ''; previewEl.removeAttribute('data-tone'); }
     try {
       var res = await request('list-backups', { profile: $('profile').value.trim() }, 10000);
       if (res.ok && res.result && res.result.ok) renderBackups(res.result);
@@ -2096,6 +2214,15 @@
     var comps = $('health-components');
     var times = $('health-times');
     var syncBtn = $('health-sync-btn');
+    var refreshModelsBtn = $('health-refresh-models-btn');
+    var detectSetupBtn = $('health-detect-setup-btn');
+    var diagnosticsBtn = $('health-diagnostics-btn');
+    var hideAllActions = function () {
+      if (syncBtn) syncBtn.hidden = true;
+      if (refreshModelsBtn) refreshModelsBtn.hidden = true;
+      if (detectSetupBtn) detectSetupBtn.hidden = true;
+      if (diagnosticsBtn) diagnosticsBtn.hidden = true;
+    };
     if (!badge || !summary) return;
     if (!health || health.ok === false) {
       badge.textContent = t.healthBlocked;
@@ -2104,7 +2231,7 @@
       summary.setAttribute('data-tone', 'error');
       if (comps) { comps.hidden = true; comps.textContent = ''; }
       if (times) { times.textContent = ''; times.hidden = true; }
-      if (syncBtn) syncBtn.hidden = true;
+      hideAllActions();
       return;
     }
     var state = health.state || 'unknown';
@@ -2117,7 +2244,16 @@
     summary.removeAttribute('data-tone');
     var c = health.components || {};
     var providerSync = c.providerSync || {};
-    if (syncBtn) syncBtn.hidden = !(providerSync.state === 'drift' || health.reasonCode === 'provider-drift');
+    var actionList = Array.isArray(health.actions) ? health.actions : [];
+    var hasAction = function (code, fallback) {
+      return actionList.indexOf(code) >= 0 || !!fallback;
+    };
+    var reason = health.reasonCode || '';
+    var modelCacheComp = c.modelCache || {};
+    if (syncBtn) syncBtn.hidden = !hasAction('sync-provider', providerSync.state === 'drift' || reason === 'provider-drift' || providerSync.state === 'degraded' || reason === 'sync-failed');
+    if (refreshModelsBtn) refreshModelsBtn.hidden = !hasAction('refresh-models', modelCacheComp.state === 'degraded' || modelCacheComp.state === 'blocked' || reason === 'model-cache-empty' || reason === 'model-cache-stale' || reason === 'model-cache-error');
+    if (detectSetupBtn) detectSetupBtn.hidden = !hasAction('detect-setup', health.mode === 'local' && (reason === 'hermes-not-found' || reason === 'profile-missing'));
+    if (diagnosticsBtn) diagnosticsBtn.hidden = !hasAction('run-diagnostics', state !== 'healthy');
     var rows = [
       [t.probeCheckHermes, c.hermes],
       [t.profileLabel, c.profile],
@@ -2167,18 +2303,97 @@
     }
   }
 
-  async function loadConnectionHealth(force) {
+  function renderHealthHistory(entries) {
+    var el = $('health-history');
+    if (!el) return;
+    var list = Array.isArray(entries) ? entries : [];
+    if (!list.length) {
+      el.textContent = t.healthHistoryEmpty;
+      el.hidden = false;
+      el.removeAttribute('data-tone');
+      return;
+    }
+    var lines = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i] || {};
+      var line = (item.at ? new Date(item.at).toLocaleString() : '') + ' · ' + healthStateLabel(item.state);
+      if (item.reasonCode) line += ' · ' + errorText(item.reasonCode);
+      if (item.failureCount) line += ' · ' + t.healthFailures + ' ' + item.failureCount;
+      if (item.targetLabel) line += ' · ' + item.targetLabel;
+      lines.push(line);
+    }
+    el.textContent = lines.join('\n');
+    el.hidden = false;
+    el.removeAttribute('data-tone');
+  }
+
+  async function loadHealthHistory() {
+    try {
+      var res = await request('health-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) {
+        renderHealthHistory(res.result.entries);
+      } else {
+        var el = $('health-history');
+        if (el) {
+          el.hidden = false;
+          el.setAttribute('data-tone', 'error');
+          el.textContent = t.healthHistoryLoadFailed + (res.error || (res.result && res.result.error) ? ': ' + errorText(res.error || (res.result && res.result.error)) : '');
+        }
+      }
+    } catch (e) {
+      var el2 = $('health-history');
+      if (el2) {
+        el2.hidden = false;
+        el2.setAttribute('data-tone', 'error');
+        el2.textContent = t.healthHistoryLoadFailed;
+      }
+    }
+  }
+
+  var healthSeq = 0;
+  var healthInFlight = null;
+
+  function loadConnectionHealth(force) {
+    if (healthInFlight && force !== true) return healthInFlight;
+    var seq = ++healthSeq;
     var btn = $('refresh-health-btn');
     if (btn) { btn.disabled = true; btn.textContent = t.refreshingHealth; }
-    try {
-      var res = await request('connection-health', { config: collectForm(), refresh: force === true }, 30000);
-      if (res.ok && res.health) renderHealth(res.health);
-      else renderHealth({ ok: false, error: res.error || 'unavailable' });
-    } catch (e) {
-      renderHealth({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = t.refreshHealth; }
-    }
+    var task = (async function () {
+      try {
+        var res = await request('connection-health', { config: collectForm(), refresh: force === true }, 30000);
+        if (seq !== healthSeq) return;
+        if (res.ok && res.health) renderHealth(res.health);
+        else renderHealth({ ok: false, error: res.error || 'unavailable' });
+        loadHealthHistory();
+      } catch (e) {
+        if (seq !== healthSeq) return;
+        renderHealth({ ok: false, error: (e && e.message === 'timeout') ? 'timeout' : 'unavailable' });
+        loadHealthHistory();
+      } finally {
+        if (seq === healthSeq) {
+          if (btn) { btn.disabled = false; btn.textContent = t.refreshHealth; }
+          healthInFlight = null;
+        }
+      }
+    })();
+    healthInFlight = task;
+    return task;
+  }
+
+  function isPageVisible() {
+    return typeof document === 'undefined' || !document.visibilityState || document.visibilityState === 'visible';
+  }
+
+  function refreshHealthIfVisible() {
+    if (!isPageVisible()) return null;
+    return loadConnectionHealth(false);
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', refreshHealthIfVisible);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', refreshHealthIfVisible);
   }
 
   function showPublish(publish) {
@@ -2236,6 +2451,7 @@
         setMessage(t.refreshModelsFailed + (res.error ? ': ' + errorText(res.error) : ''), 'error');
       }
       loadSyncHistory();
+      loadConnectionHealth(false);
     } catch (e) {
       setMessage(t.refreshModelsFailed, 'error');
     } finally {
@@ -2281,6 +2497,24 @@
     btn.disabled = true;
     await loadBackups();
     btn.disabled = false;
+  });
+
+  $('clear-health-history-btn').addEventListener('click', async function () {
+    var btn = $('clear-health-history-btn');
+    btn.disabled = true;
+    try {
+      var res = await request('clear-health-history', {}, 10000);
+      if (res.ok && res.result && res.result.ok) {
+        setMessage(t.healthHistoryCleared, 'success');
+        loadHealthHistory();
+      } else {
+        setMessage(t.healthHistoryClearFailed, 'error');
+      }
+    } catch (e) {
+      setMessage(t.healthHistoryClearFailed, 'error');
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $('mode').addEventListener('change', function () {
@@ -2452,6 +2686,9 @@
   $('maint-backups-btn').addEventListener('click', function () { $('load-backups-btn').click(); });
   $('refresh-health-btn').addEventListener('click', function () { loadConnectionHealth(true); });
   $('health-sync-btn').addEventListener('click', function () { $('sync-now-btn').click(); });
+  $('health-refresh-models-btn').addEventListener('click', function () { $('refresh-models-btn').click(); });
+  $('health-detect-setup-btn').addEventListener('click', function () { $('detect-setup-btn').click(); });
+  $('health-diagnostics-btn').addEventListener('click', function () { $('diagnostics-btn').click(); });
 
   $('refresh').addEventListener('click', async function () {
     var btn = $('refresh');
@@ -2525,6 +2762,7 @@
       btn.disabled = false;
       btn.textContent = t.diagnosticsButton;
     }
+    loadConnectionHealth(false);
   });
 
   $('copy-report-btn').addEventListener('click', async function () {
@@ -2723,6 +2961,7 @@
       btn.disabled = false;
       btn.textContent = t.probeEnvironment;
     }
+    loadConnectionHealth(false);
   });
 
   $('sync-preview-btn').addEventListener('click', async function () {

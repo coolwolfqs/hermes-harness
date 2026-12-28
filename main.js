@@ -229,6 +229,7 @@ function summarizeHealthForTool(health) {
     nextRefreshAt: typeof health.nextRefreshAt === 'number' ? health.nextRefreshAt : null,
     nextRetryAt: typeof health.nextRetryAt === 'number' ? health.nextRetryAt : null,
     lastError: health.lastError || null,
+    actions: Array.isArray(health.actions) ? health.actions.filter((a) => typeof a === 'string') : [],
     components: {},
   };
   const c = health.components && typeof health.components === 'object' ? health.components : {};
@@ -257,6 +258,9 @@ function summarizeHealthForTool(health) {
   if (c.updateLock) out.components.updateLock = pick(c.updateLock, ['state', 'active', 'pid', 'source']);
   if (health.lastSuccess && typeof health.lastSuccess === 'object') {
     out.lastSuccess = pick(health.lastSuccess, ['at', 'version', 'target', 'timings']);
+  }
+  if (health.history && typeof health.history === 'object') {
+    out.history = pick(health.history, ['count', 'lastChangeAt', 'lastState', 'lastReasonCode', 'lastFailureCount', 'blockedCount', 'degradedCount', 'unhealthyCount']);
   }
   return out;
 }
@@ -457,6 +461,20 @@ if (channel) {
           : { type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'health-history') {
+        const r = await cindy.node.request({ method: 'healthHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'health-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'health-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'clear-health-history') {
+        const r = await cindy.node.request({ method: 'clearHealthHistory', params: {} });
+        channel.postMessage(r.ok
+          ? { type: 'clear-health-history-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'clear-health-history-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'list-backups') {
         const params = {};
         if (typeof msg.profile === 'string' && msg.profile.trim()) params.profile = msg.profile.trim();
@@ -464,6 +482,15 @@ if (channel) {
         channel.postMessage(r.ok
           ? { type: 'list-backups-result', reqId: msg.reqId, ok: true, result: r.result }
           : { type: 'list-backups-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
+      if (msg.type === 'preview-backup') {
+        const params = { name: typeof msg.name === 'string' ? msg.name : '' };
+        if (typeof msg.profile === 'string' && msg.profile.trim()) params.profile = msg.profile.trim();
+        const r = await cindy.node.request({ method: 'previewRestoreBackup', params, timeoutMs: 15000 });
+        channel.postMessage(r.ok
+          ? { type: 'preview-backup-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'preview-backup-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
       if (msg.type === 'restore-backup') {
@@ -539,8 +566,14 @@ if (channel) {
         channel.postMessage({ type: 'diagnostics-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'clear-diagnostics-history') {
         channel.postMessage({ type: 'clear-diagnostics-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'health-history') {
+        channel.postMessage({ type: 'health-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'clear-health-history') {
+        channel.postMessage({ type: 'clear-health-history-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'list-backups') {
         channel.postMessage({ type: 'list-backups-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'preview-backup') {
+        channel.postMessage({ type: 'preview-backup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'restore-backup') {
         channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'export-config') {

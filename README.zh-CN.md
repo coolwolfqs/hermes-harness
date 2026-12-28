@@ -15,7 +15,7 @@
 
 ## 设置项
 
-设置保存在平台用户数据目录（macOS `~/Library/Application Support/cindy-hermes/settings.json`，Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 或 `~/.local/share/cindy-hermes/settings.json`，Windows `%APPDATA%\cindy-hermes\settings.json`；权限 0600，不包含任何密钥）。同一目录还保存脱敏状态缓存 `status-cache.json`（只含状态摘要与耗时，不保存 Token）。路径解析支持覆盖：`HERMES_HARNESS_SETTINGS` 指定设置文件，`HERMES_HARNESS_RUNTIME` 指定运行时桥接文件，`HERMES_HARNESS_DATA_DIR` 指定插件数据目录，`HERMES_HOME` 指定 Hermes 根目录（默认 `~/.hermes`）。状态检测超时默认为 `hermes --version` 8 秒、`acp --check` 10 秒，可用 `HERMES_HARNESS_CLI_TIMEOUT_MS` / `HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS` 按毫秒覆盖。旧版 `~/.local/share/cindy-hermes/settings.json` 在新路径不存在时会继续沿用。
+设置保存在平台用户数据目录（macOS `~/Library/Application Support/cindy-hermes/settings.json`，Linux `$XDG_DATA_HOME/cindy-hermes/settings.json` 或 `~/.local/share/cindy-hermes/settings.json`，Windows `%APPDATA%\cindy-hermes\settings.json`；权限 0600，不包含任何密钥）。同一目录还保存脱敏状态缓存 `status-cache.json`（只含状态摘要与耗时，不保存 Token）和脱敏健康历史 `health-history.json`（最近 20 次状态变化，不保存 Token 或配置全文）。路径解析支持覆盖：`HERMES_HARNESS_SETTINGS` 指定设置文件，`HERMES_HARNESS_RUNTIME` 指定运行时桥接文件，`HERMES_HARNESS_DATA_DIR` 指定插件数据目录，`HERMES_HARNESS_HEALTH_HISTORY` 指定健康历史文件，`HERMES_HOME` 指定 Hermes 根目录（默认 `~/.hermes`）。状态检测超时默认为 `hermes --version` 8 秒、`acp --check` 10 秒，可用 `HERMES_HARNESS_CLI_TIMEOUT_MS` / `HERMES_HARNESS_ACP_CHECK_TIMEOUT_MS` 按毫秒覆盖。旧版 `~/.local/share/cindy-hermes/settings.json` 在新路径不存在时会继续沿用。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
@@ -37,7 +37,7 @@
 
 设置文件不存在时，仍兼容旧的环境变量回退：`HERMES_MODE`、`HERMES_PROFILE`、`HERMES_ACP_HOST`、`HERMES_REMOTE_CWD`、`HERMES_BINARY`、`HERMES_BASE_URL`。已保存的设置优先。HTTP API Token 不会保存进设置文件；请在插件设置页填写（写入 Cindy 保险库）。
 
-工具 `hermes_status` 会检查引擎是否可用、ACP 依赖是否就绪，并向 Cindy 上报引擎状态和权限模式。状态检测先读取 `status-cache.json` 或内存缓存（按连接配置与 Token 摘要分键）：成功结果缓存 5 分钟，失败结果从 30 秒起指数退避至上限 5 分钟，Hermes 更新锁 15 秒（失败时保留上次成功快照；旧版 v1 缓存自动迁移）；`status { refresh: true }` / 设置页“重新检测”“刷新健康状态”会强制实时检查。首次检测并行运行 `hermes --version` 与 `hermes acp --check`，同一连接的并发请求合并为一次（single-flight），过期成功缓存会先返回旧结果并在后台刷新。检测到更新标记 `.hermes-update-in-progress` 或 CLI 更新提示时立即返回 `hermes-update-in-progress`（`retryable: true`，建议 `hermes-update`），不会等待完整超时或结束更新进程。返回的 `timings` 记录 `versionMs` / `acpCheckMs` / `totalMs` 等脱敏耗时。返回中的 `sync` 包含结构化诊断：`status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl` 和 `error`；设置页也会显示最近一次同步结果。本机和 SSH 模式的模型列表由 worker 启动一个短生命周期 Hermes ACP 会话，读取 `session/new` 返回的模型清单（SSH 会先解析远端 `$HOME`）。模型目录会落盘到插件数据目录的 `model-cache.json`（权限 0600，不包含凭据）：本机/SSH 的 ACP 缓存有效期为 30 分钟，HTTP API 缓存有效期为 5 分钟；worker 重启后直接复用磁盘缓存；worker 还会按 TTL 到期自动安排后台刷新，刷新失败后按退避间隔重试，刷新期间继续返回旧缓存，刷新失败或返回空目录时回退旧缓存。设置页和 `hermes_status` 会展示模型缓存的来源、更新时间、模型数量以及有效/待刷新状态。设置页还提供“刷新模型列表”按钮，可强制重新拉取目录（跳过 TTL 与失败退避），展示发现的模型清单，刷新失败时仍保留旧缓存。插件不读取 profile 的 `.env` 凭据；HTTP API 模式仅在用户配置了 `baseUrl` + Token 后通过 worker 回环桥接读取 `/api/model/options`，并用 Bearer Token 检查 `/health` 和 `/v1/capabilities`。明文 `http://` 地址必须先在设置页显式确认风险，否则插件拒绝保存、启动桥接和发送 Token。本机 HTTP 桥接仅允许 `/health`、`/api/*` 与 `/v1/*`，拒绝路径穿越、反斜杠及编码穿越路径，远端 API 错误消息会脱敏，SSE 事件缓冲限制为 1 MiB。SSH 目标拒绝以连字符开头，支持方括号 IPv6 主机，并在启动 `ssh` 前做防御性主机校验。HTTP API 检查与模型目录请求会对瞬时网络错误、HTTP 429 和 5xx 最多重试 3 次，鉴权错误立即返回；HTTP ACP 模式的推理档位会按所选模型声明的能力生成，流式思考事件转为 `agent_thought_chunk` 更新，工具进度事件转为运行中的 `tool_call_update`，`/api/model/options` 暂不可用时会回退到落盘的模型缓存。`hermes_status` 返回结果还会附带精简 `health` 摘要（`state`、`reasonCode`、`failureCount`、`lastAttemptAt`、`lastSuccessAt`、`nextRetryAt`、组件状态和供应商漂移类型），复用同一份缓存状态、模型缓存和同步结果，不额外启动 Hermes CLI 进程；不包含凭据或 profile 配置全文。
+工具 `hermes_status` 会检查引擎是否可用、ACP 依赖是否就绪，并向 Cindy 上报引擎状态和权限模式。状态检测先读取 `status-cache.json` 或内存缓存（按连接配置与 Token 摘要分键）：成功结果缓存 5 分钟，失败结果从 30 秒起指数退避至上限 5 分钟，Hermes 更新锁 15 秒（失败时保留上次成功快照；旧版 v1 缓存自动迁移）；`status { refresh: true }` / 设置页“重新检测”“刷新健康状态”会强制实时检查。首次检测并行运行 `hermes --version` 与 `hermes acp --check`，同一连接的并发请求合并为一次（single-flight），过期成功缓存会先返回旧结果并在后台刷新。检测到更新标记 `.hermes-update-in-progress` 或 CLI 更新提示时立即返回 `hermes-update-in-progress`（`retryable: true`，建议 `hermes-update`），不会等待完整超时或结束更新进程。返回的 `timings` 记录 `versionMs` / `acpCheckMs` / `totalMs` 等脱敏耗时。返回中的 `sync` 包含结构化诊断：`status`（`ok` / `error`）、`ok`、`lastAttemptAt`、`lastSuccessAt`、`failureCount`、`lastError`、`nextCheckAt`、`providerId`、`baseUrl` 和 `error`；设置页也会显示最近一次同步结果。本机和 SSH 模式的模型列表由 worker 启动一个短生命周期 Hermes ACP 会话，读取 `session/new` 返回的模型清单（SSH 会先解析远端 `$HOME`）。模型目录会落盘到插件数据目录的 `model-cache.json`（权限 0600，不包含凭据）：本机/SSH 的 ACP 缓存有效期为 30 分钟，HTTP API 缓存有效期为 5 分钟；worker 重启后直接复用磁盘缓存；worker 还会按 TTL 到期自动安排后台刷新，刷新失败后按退避间隔重试，刷新期间继续返回旧缓存，刷新失败或返回空目录时回退旧缓存。设置页和 `hermes_status` 会展示模型缓存的来源、更新时间、模型数量以及有效/待刷新状态。设置页还提供“刷新模型列表”按钮，可强制重新拉取目录（跳过 TTL 与失败退避），展示发现的模型清单，刷新失败时仍保留旧缓存。插件不读取 profile 的 `.env` 凭据；HTTP API 模式仅在用户配置了 `baseUrl` + Token 后通过 worker 回环桥接读取 `/api/model/options`，并用 Bearer Token 检查 `/health` 和 `/v1/capabilities`。明文 `http://` 地址必须先在设置页显式确认风险，否则插件拒绝保存、启动桥接和发送 Token。本机 HTTP 桥接仅允许 `/health`、`/api/*` 与 `/v1/*`，拒绝路径穿越、反斜杠及编码穿越路径，远端 API 错误消息会脱敏，SSE 事件缓冲限制为 1 MiB。SSH 目标拒绝以连字符开头，支持方括号 IPv6 主机，并在启动 `ssh` 前做防御性主机校验。HTTP API 检查与模型目录请求会对瞬时网络错误、HTTP 429 和 5xx 最多重试 3 次，鉴权错误立即返回；HTTP ACP 模式的推理档位会按所选模型声明的能力生成，流式思考事件转为 `agent_thought_chunk` 更新，工具进度事件转为运行中的 `tool_call_update`，`/api/model/options` 暂不可用时会回退到落盘的模型缓存。`hermes_status` 返回结果还会附带精简 `health` 摘要（`state`、`reasonCode`、`failureCount`、`lastAttemptAt`、`lastSuccessAt`、`nextRetryAt`、组件状态、供应商漂移类型、安全动作 `actions` 与历史数量/最近变化），复用同一份缓存状态、模型缓存和同步结果，不额外启动 Hermes CLI 进程；不包含凭据或 profile 配置全文。
 
 设置页可以把非密钥连接配置导出为 `hermes-harness-config-YYYYMMDD-HHMMSS.json`（仅含 schemaVersion、exportedAt、generator 与白名单配置字段；不导出 API Token、密钥、缓存、日志或历史，`allowInsecureHttp` 始终重置为 false）。导入预览限制 64 KB，校验 schema 版本与字段白名单，列出字段差异与警告（不兼容路径、缺失可执行文件/profile/SSH 私钥、明文 HTTP 确认），只填入表单不会自动保存。导入明文 HTTP 时保持 `allowInsecureHttp: false`，需要重新勾选风险确认；导入 HTTP 配置后需重新填写 API Token 才能保存。
 
@@ -47,7 +47,7 @@
 
 - 设置页顶部展示当前机器名、profile 与渠道摘要；**快速连接**提供“自动探测本机 Hermes”和“使用推荐配置并测试”：探测只读取本机路径、Hermes 配置与 profile 列表，不启动 Hermes CLI；推荐配置优先已有 `cindy` profile，其次 `default`，再其次首个已有 profile。
 - **保存并测试**会先校验表单与连接（路径/profile、基础状态、模型可发现性），通过后才写入设置；失败时保留用户输入，展示逐项检查结果、错误码与本地化修复建议，不保存。高级项（Hermes 路径、同步范围、预览同步）默认折叠；**一键维护**集中提供重新探测环境、刷新模型目录、预览同步、查看/恢复备份。插件不会修改 Hermes 源码、结束 Hermes 进程、修改系统代理/DNS/TLS 或自动删除更新锁。
-- **连接健康度**面板汇总 Hermes、profile、Gateway、模型缓存、供应商同步、更新锁，并显示上次成功时间、下次自动刷新时间、最近失败原因、连续失败次数与下次重试时间；状态分为 `healthy` / `degraded` / `blocked`，并以四语言给出下一步提示。“刷新健康状态”会强制重新检测并重新探测本机 Gateway。诊断报告和健康度都不会默认发起外网探测，只有用户点击“运行体检”时才执行完整检查。
+- **连接健康度**面板汇总 Hermes、profile、Gateway、模型缓存、供应商同步、更新锁，并显示上次成功时间、下次自动刷新时间、最近失败原因、连续失败次数与下次重试时间；状态分为 `healthy` / `degraded` / `blocked`，并以四语言给出下一步提示。“刷新健康状态”会强制重新检测并重新探测本机 Gateway。诊断报告和健康度都不会默认发起外网探测，只有用户点击“运行体检”时才执行完整检查。面板展示最近 20 条脱敏健康变化（`health-history.json`，连续相同状态去重）和“清空健康历史”按钮，并只显示当前状态可用的安全动作按钮（立即同步、刷新模型、重新探测本机 Hermes/profile、运行体检）；SSH/HTTP 不显示本机探测动作，更新锁只提供体检。页面重新可见或聚焦时静默刷新健康度（隐藏页面不发请求），非强制请求复用在途结果，旧响应不会覆盖新结果。
 - 状态检测失败不会清空上次成功快照：`status` 与 `connectionHealth` 都会返回 `lastSuccess`、`lastAttemptAt`、`lastSuccessAt`、`failureCount` 和 `nextRetryAt`；连续失败按 30 秒 → 60 秒 → 2 分钟 → 5 分钟（封顶）指数退避，成功后清零，更新锁仍以 15 秒短 TTL 快速降级。供应商同步健康度区分 `healthy` / `drift` / `skipped` / `unknown` / `degraded`；漂移按所选同步范围只读对比 `base_url`、模型清单与默认模型，不写入 `config.yaml`；发现漂移时健康度面板会显示“立即同步供应商配置”按钮。
 
 ## 远程调用（同账号）
@@ -81,7 +81,7 @@ Provider 全量联动与预览：
 - 如果 Cindy 供应商没有可用聊天模型，会跳过模型清单同步并在预览中提示，不会清空已有模型配置。
 - 设置页新增“立即同步”按钮，可立即触发一次供应商同步；新增“同步历史”面板（最近 20 次记录，保存到 `sync-history.json`，已脱敏，不包含密钥或配置内容）并可一键清空。
 - `connectionHealth.components.providerSync` 在本机模式下还会对当前 Cindy 供应商做只读漂移检测（按所选同步范围检查 `base_url`、模型清单与默认模型）；SSH 与 HTTP 保持 `unknown`，无供应商保持 `skipped`，执行同步后再次检测会清除漂移。健康度与诊断结果只包含差异类型/数量，不包含配置文件全文或密钥。
-- 每次同步修改 Hermes profile 的 `config.yaml` 前，会先把旧文件保存到插件数据目录的 `backups/<profile>/`（滚动保留最近 10 份，权限 0600）。设置页列出备份并支持二次确认后恢复；恢复前会先把当前配置另存为新的备份。
+- 每次同步修改 Hermes profile 的 `config.yaml` 前，会先把旧文件保存到插件数据目录的 `backups/<profile>/`（滚动保留最近 10 份，权限 0600）。设置页列出备份，支持只读“预览差异”（限制比较前 500 行、显示前 80 个变更行，并对 URL 凭据与密钥赋值脱敏）和二次确认后恢复；恢复前会先把当前配置另存为新的备份，恢复后刷新备份列表、健康度与同步预览。
 
 ## 入口进程做的兼容处理
 
@@ -104,8 +104,8 @@ Provider 全量联动与预览：
   - `remoteWorkspace` 支持情况
 - 体检结果以 `[OK]` / `[FAIL]` 展示，并提供“复制诊断报告”和“保存诊断报告”按钮；“保存诊断报告”会将脱敏报告下载为 `hermes-harness-diagnostics-YYYYMMDD-HHMMSS.txt`。
 - 每个失败检查项都会生成可执行的本地化修复建议（如改用 HTTPS 或确认明文 HTTP 风险、重新保存 Token、选择已存在的 profile、填写 SSH 远端 hermes 路径、打开 Cindy 模型供应商设置），同时展示在结果面板和报告中。
-- 最近 10 次体检记录以脱敏摘要保存在插件数据目录 `diagnostics-history.json`（权限 0600），设置页提供“体检历史”面板与“清空体检历史”按钮；每条历史可展开查看脱敏报告，并复用“复制/保存诊断报告”按钮。
-- 诊断报告同时包含分项耗时 `timings`、更新锁状态 `updateLock`、模型缓存状态 `modelCache` 和状态缓存恢复摘要 `statusCache`（`ok`、`failureCount`、`lastAttemptAt`、`lastSuccessAt`、`nextRetryAt`、`errorCode`）；诊断建议会提示冷启动慢、网络/TLS/代理抖动、更新锁、未配置 Cindy 供应商、模型缓存失效和 `provider-drift`，并给出四语言可执行建议；导入校验错误会返回结构化错误码和本地化 `config-import-fix` 建议。
+- 最近 10 次体检记录以脱敏摘要保存在插件数据目录 `diagnostics-history.json`（权限 0600），设置页提供“体检历史”面板与“清空体检历史”按钮；每条历史可展开查看脱敏报告，并复用“复制/保存诊断报告”按钮。体检还会附带健康历史摘要与最近条目；最近 5 条中至少 3 次为 blocked 时生成 `recurring-health-failure` 建议。
+- 诊断报告同时包含分项耗时 `timings`、更新锁状态 `updateLock`、模型缓存状态 `modelCache`、状态缓存恢复摘要 `statusCache`（`ok`、`failureCount`、`lastAttemptAt`、`lastSuccessAt`、`nextRetryAt`、`errorCode`）和健康历史摘要（条目数、blocked/degraded 次数、最近状态/原因及最近脱敏条目）；诊断建议会提示冷启动慢、网络/TLS/代理抖动、更新锁、未配置 Cindy 供应商、模型缓存失效、`provider-drift` 和 `recurring-health-failure`，并给出四语言可执行建议；导入校验错误会返回结构化错误码和本地化 `config-import-fix` 建议。
 - 诊断报告为纯文本，包含插件版本、生成时间、模式、目标、检查项和错误码；生成前会脱敏 Bearer Token、`sk-*` 形式的密钥、`api_key` / `token` / `secret` / `password` 赋值以及 URL 内嵌凭据，不包含设置文件中的 Token 或私钥内容。
 
 ## Profile 自动发现与环境探测
@@ -128,7 +128,7 @@ npm test         # 运行全部测试
 npm run verify   # 语法检查 + 全部测试 + 官方发布预检
 ```
 
-稳定性与可诊断性：`node/error-codes.cjs` 定义统一错误码目录（未知异常统一为 `worker-failed`，原始详情脱敏）；profile 配置写入、同步与备份恢复在 worker 内串行执行；并发模型发现单飞去重；设置、模型缓存、同步历史、体检历史与备份文件损坏时会回退安全默认值或拒绝非法输入，不影响后续写入。`npm run release-check` 校验清单字段、四语言资源、README、图标限制、宿主驱动语言策略和暂存发布包内容；`npm run stage` 会生成干净的发布暂存目录（自动排除 `test/`、`.git/`、`node_modules/`、隐藏文件与 `*.cindy`）并执行 `release-check --package-dir`；`npm run verify:remote -- <user@host>` 可在远端 POSIX 主机上无 `._*` 元数据污染地执行 `npm run verify` 并自动清理临时目录。
+稳定性与可诊断性：`node/error-codes.cjs` 定义统一错误码目录（未知异常统一为 `worker-failed`，原始详情脱敏）；profile 配置写入、同步与备份恢复在 worker 内串行执行；并发模型发现单飞去重；设置、模型缓存、同步历史、体检历史、健康历史与备份文件损坏时会回退安全默认值或拒绝非法输入，不影响后续写入。`npm run release-check` 校验清单字段、四语言资源、README、图标限制、宿主驱动语言策略和暂存发布包内容；`npm run stage` 会生成干净的发布暂存目录（自动排除 `test/`、`.git/`、`node_modules/`、隐藏文件与 `*.cindy`）并执行 `release-check --package-dir`；`npm run verify:remote -- <user@host>` 可在远端 POSIX 主机上无 `._*` 元数据污染地执行 `npm run verify` 并自动清理临时目录。
 
 跨平台行为：macOS/Linux 直接启动可执行文件并使用 POSIX 路径；Windows 支持 Hermes 的 `.cmd/.bat` shim 并仅对 shim 通过 `cmd.exe` 加引号参数启动，将普通 shim 文件视为可执行文件，并在设置/状态/运行时原子写入遇到瞬时重命名锁时重试；Windows 文件符号链接不可用时，临时远程工作区 profile 回退为复制 profile 自有凭据文件。
 

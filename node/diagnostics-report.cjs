@@ -74,6 +74,29 @@ function buildDiagnosticsReport(cfg, result) {
     if (sc.errorCode) scParts.push('errorCode=' + sc.errorCode);
     if (scParts.length) lines.push('statusCache: ' + scParts.join(' '));
   }
+  if (result.healthHistory && typeof result.healthHistory === 'object' && Number(result.healthHistory.count) > 0) {
+    const hh = result.healthHistory;
+    const hhParts = [];
+    if (typeof hh.count === 'number') hhParts.push('entries=' + hh.count);
+    if (typeof hh.unhealthyCount === 'number') hhParts.push('unhealthy=' + hh.unhealthyCount);
+    if (typeof hh.blockedCount === 'number') hhParts.push('blocked=' + hh.blockedCount);
+    if (typeof hh.degradedCount === 'number') hhParts.push('degraded=' + hh.degradedCount);
+    if (hh.lastChangeAt) hhParts.push('lastChangeAt=' + new Date(hh.lastChangeAt).toISOString());
+    if (hh.lastState) hhParts.push('lastState=' + hh.lastState);
+    if (hh.lastReasonCode) hhParts.push('lastReason=' + hh.lastReasonCode);
+    if (hhParts.length) lines.push('healthHistory: ' + hhParts.join(' '));
+    const recent = Array.isArray(hh.recent) ? hh.recent.slice(0, 5) : [];
+    for (const entry of recent) {
+      if (!entry) continue;
+      const ep = [];
+      if (entry.at) ep.push(new Date(entry.at).toISOString());
+      if (entry.state) ep.push('state=' + entry.state);
+      if (entry.reasonCode) ep.push('reason=' + entry.reasonCode);
+      if (entry.failureCount) ep.push('failures=' + entry.failureCount);
+      if (entry.lastError) ep.push('error=' + entry.lastError);
+      if (ep.length) lines.push('  - ' + ep.join(' '));
+    }
+  }
   if (result.modelCache && typeof result.modelCache === 'object') {
     const mc = result.modelCache;
     const mcParts = [];
@@ -184,6 +207,12 @@ function buildSuggestions(result) {
   }
   if (result && result.providerDrift && Array.isArray(result.providerDrift.kinds) && result.providerDrift.kinds.length) {
     add('provider-drift', 'sync', 'Hermes profile provider settings differ from the current Cindy provider; run Sync now to reconcile.', 'warning');
+  }
+  if (result && result.healthHistory && Array.isArray(result.healthHistory.recent)) {
+    const blockedRecent = result.healthHistory.recent.filter((e) => e && e.state === 'blocked').length;
+    if (blockedRecent >= 3) {
+      add('recurring-health-failure', '', 'Health checks repeatedly reported blocked; review the health history and resolve the recurring cause before retrying.', 'warning');
+    }
   }
   if (result && result.ok === false && result.error && !out.length) {
     const code = String(result.error);
