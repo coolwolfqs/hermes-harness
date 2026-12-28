@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -70,7 +70,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.20.0：相较 1.19.0，状态缓存升级为可恢复结构——失败时保留上次成功快照并返回连续失败次数、上次尝试/成功时间与下次重试时间，失败重试按 30 秒→60 秒→2 分钟→5 分钟退避（更新锁仍 15 秒快速降级），兼容旧版 v1 缓存且损坏/超大缓存安全回退；hermes_status 返回精简 health 摘要，诊断报告补充 statusCache 与 provider-drift 建议；连接健康度新增供应商只读漂移检测（按同步范围比对 base_url、模型清单、默认模型）并支持设置页一键同步；设置页新增非密钥配置导出/导入（schemaVersion、64KB 限制、字段差异与警告、不自动保存；明文 HTTP 需重新确认风险，HTTP 导入需重新填写 Token）；新增 macOS/Windows/Linux GitHub Actions CI，补齐三平台回归测试与四语言文档。",
+  "releaseNotes": "1.21.0：相较 1.20.0，新增健康历史（最近 20 条、连续相同状态去重、脱敏、损坏/超大安全回退，可在设置页清空，并进入 hermes_status 摘要与诊断报告）；connectionHealth 返回安全动作（同步供应商、刷新模型、重新探测本机、运行体检），设置页按状态显示按钮，SSH/HTTP 不显示本机探测或写入动作，更新锁仅提供体检；新增备份恢复只读差异预览（有界行级 diff、脱敏与截断提示，恢复仍需二次确认，并在恢复后刷新备份、健康度与同步预览）；设置页在可见或聚焦时静默刷新健康度，合并进行中的非强制请求并忽略旧响应；四语言文案、四份 README 与静默/并发回归测试同步补齐。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
