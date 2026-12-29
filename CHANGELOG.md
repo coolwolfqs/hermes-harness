@@ -7,7 +7,7 @@
 - 发布日期：2026-12-28
 - Git 标签：`v1.21.0`（提交 `d07c4c2`；功能提交 `f175a3f`）
 - 市场发布：Release `c8504e5da845d3578d49eed54`，审核通过 UTC `2026-12-28T07:55:56.454Z`（`approved` / `available`）
-- 平台验证：macOS（`npm run verify` 140/140 通过）、Linux `10.1.1.55`（`npm run verify:remote` 140/140 通过）、GitHub Actions 三平台 CI（run `52251846028`：Linux / Windows 通过，macOS 排队中）；MacBook Pro 市场副本已更新 `1.21.0` 并完成 `hermes_status` 冒烟，MacBook Air 未找到已安装的公开市场实例（`NOT_FOUND`），Dell Pro16 离线待上线后更新
+- 平台验证：macOS（`npm run verify` 140/140 通过）、Linux `10.1.1.55`（`npm run verify:remote` 140/140 通过）、GitHub Actions 三平台 CI（run `52251846028` 重跑后 macOS / Windows / Linux 全部通过）；MacBook Pro 市场副本已更新 `1.21.0` 并完成 `hermes_status` 冒烟，MacBook Air 未找到已安装的公开市场实例（`NOT_FOUND`），Dell Pro16 离线待上线后更新
 - 本地发布包：`hermes-harness-1.21.0.cindy`（379,355 字节，SHA-256 `5b1d750089fe95339a9e06bb8a4e6786f4e568d73fc561a4fc36007a7e4635b3`）
 - 主要变更：
   - **健康历史与趋势（M1）**：新增 `node/health-history.cjs` 与 `health-history.json`（最近 20 条、连续相同状态去重、原子写入 0600、损坏/超大安全回退、文本脱敏）；`connectionHealth` 记录变化并返回 `history` 摘要，新增 `healthHistory` / `clearHealthHistory` RPC 与主页面转发；`runDiagnostics` 附带 `healthHistory`（摘要 + 最近条目），最近 5 条中至少 3 条 blocked 时生成 `recurring-health-failure` 建议；`hermes_status.health` 摘要包含历史计数与最近变化；设置页新增健康历史列表与清空按钮。
