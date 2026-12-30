@@ -1,10 +1,14 @@
 # Changelog
 
-本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.21.0`**（上一稳定版 `1.20.0`）。
+本项目从 `1.14.0` 起进入跨平台标准插件阶段；当前最新发布版本是 **`1.22.0`**（审核中；市场当前可用版 **`1.21.0`**）。
 
-## `1.22.0`（开发中）
+## `1.22.0`
 
-- 状态：M1–M4 开发与回归验证均已完成（2026-12-30）；版本号仍为 `1.21.0`，待用户确认后升版 `1.22.0`、打包提审与打标签
+- 发布日期：2026-12-30
+- Git 标签：`v1.22.0`（提交 `7dc2948`；功能提交 `105fa34` / `9ea642e` / `7df2155` / `7f8dcaf`）
+- 市场提审：Submission `cmy9hww1v00d24901wgizm3nt`，Release `c9ffa03b0c2a120ebe6404c9c`，状态 `pending`（提交 UTC `2026-12-30T02:08:13.118Z`）
+- 本地发布包：`hermes-harness-1.22.0.cindy`（401,844 字节，SHA-256 `423355c4e3149617e01d42faaf9b583f2b2b19934bf7c0e3b14f06ab01f06342`）；上传快照 402,290 字节，SHA-256 `57aca5c2b19bda861cae12c66aff5a619ccbcd2ab89a82c6e723712309da9775`
+- 平台验证：macOS `npm run verify`（147/147 通过，`release-check OK: hermes-harness@1.22.0`）、`npm run stage`（54 文件）、Linux `10.1.1.55` `npm run verify:remote`（147/147 通过）；GitHub Actions 三平台 CI 运行中
 - 主要变更：
   - **M1 同步历史去噪（完成）**：`node/sync-history.cjs` 升级 v2，连续相同的成功且无变化同步合并为一条（`repeatCount`、`firstAt`、`lastAt`，`operationId`/`durationMs` 取最近一次）；变更、失败、警告、备份与签名变化不合并；兼容读取 v1 并压缩迁移，新增 256 KB 文件上限与损坏回退；设置页同步历史显示连续次数与起始时间，四语言文案补齐。
   - **M2 `hermes_status` 参数化与按需刷新（完成）**：`ghost.json` 为 `hermes_status` 增加可选 boolean 参数 `refresh` / `compact` 并同步四语言工具描述；`main.js` 按 `refresh:true` 强制刷新 `status`（25s 超时）和 `connectionHealth({ refresh: true, light: true })`，按 `compact:true` 仅返回精简摘要（不含完整 `status.output`、原始 `publish.sync` 与模型清单），无参数保持向后兼容；`connectionHealth` 在 `light:true` + `refresh:true` 时刷新状态缓存且仍不探测本机 Gateway。
