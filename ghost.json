@@ -5,7 +5,7 @@
   "name": "Hermes Harness",
   "description": "把 Hermes Agent 作为 Cindy 的执行引擎(ACP)：支持本机、SSH 节点、HTTP API（baseUrl + Token），并支持同账号远程调用",
   "whenToUse": "检查 Hermes 执行引擎是否可用、诊断 Hermes 引擎启动失败、或配置 Hermes 的本机 profile、SSH 节点与 HTTP API 地址时使用",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "kind": "chip",
   "entry": "main.js",
   "tools": [
@@ -79,7 +79,7 @@
   ],
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "releaseNotes": "1.21.0：相较 1.20.0，新增健康历史（最近 20 条、连续相同状态去重、脱敏、损坏/超大安全回退，可在设置页清空，并进入 hermes_status 摘要与诊断报告）；connectionHealth 返回安全动作（同步供应商、刷新模型、重新探测本机、运行体检），设置页按状态显示按钮，SSH/HTTP 不显示本机探测或写入动作，更新锁仅提供体检；新增备份恢复只读差异预览（有界行级 diff、脱敏与截断提示，恢复仍需二次确认，并在恢复后刷新备份、健康度与同步预览）；设置页在可见或聚焦时静默刷新健康度，合并进行中的非强制请求并忽略旧响应；四语言文案、四份 README 与静默/并发回归测试同步补齐。",
+  "releaseNotes": "1.22.0：相较 1.21.0，同步历史升级为 v2，连续相同的成功且无变化记录自动合并（记录 repeatCount/firstAt/lastAt，operationId/durationMs 取最近一次），变更、失败、警告、备份与签名变化独立保留，兼容 v1 迁移并新增 256 KB 文件上限与损坏回退；hermes_status 新增可选布尔参数 refresh（强制绕过缓存实时检查，light 模式的 connectionHealth 同步刷新状态但仍不探测本机 Gateway）与 compact（仅返回精简摘要，不含完整 status.output、原始 publish.sync 与模型清单），无参数保持向后兼容；新增脱敏支持包导出（node/support-bundle.cjs、exportSupportBundle RPC 与设置页“导出支持包”按钮，汇总平台信息、白名单非密钥配置、健康摘要、健康/同步/诊断历史与最新脱敏报告，上限 256 KB 超出截断并标记，不读 .env/保险库/auth）；显式设置 CINDY_DATA_DIR 时不再追加平台默认 Cindy 数据目录；设置页动态状态与历史容器补齐 role=\"status\" 与 aria-live=\"polite\"；四语言文案、四份 README 与 147 项回归测试同步补齐。",
   "locales": {
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json",
