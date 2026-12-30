@@ -566,6 +566,15 @@ if (channel) {
           : { type: 'export-config-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
         return;
       }
+      if (msg.type === 'export-support-bundle') {
+        const params = {};
+        if (msg.config && typeof msg.config === 'object') params.config = msg.config;
+        const r = await cindy.node.request({ method: 'exportSupportBundle', params, timeoutMs: 15000 });
+        channel.postMessage(r.ok
+          ? { type: 'export-support-bundle-result', reqId: msg.reqId, ok: true, result: r.result }
+          : { type: 'export-support-bundle-result', reqId: msg.reqId, ok: false, error: r.message || 'worker-failed' });
+        return;
+      }
       if (msg.type === 'preview-import-config') {
         const r = await cindy.node.request({
           method: 'previewImportConfig',
@@ -633,6 +642,8 @@ if (channel) {
         channel.postMessage({ type: 'restore-backup-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'export-config') {
         channel.postMessage({ type: 'export-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
+      } else if (msg.type === 'export-support-bundle') {
+        channel.postMessage({ type: 'export-support-bundle-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       } else if (msg.type === 'preview-import-config') {
         channel.postMessage({ type: 'preview-import-config-result', reqId: msg.reqId, ok: false, error: 'worker-failed' });
       }

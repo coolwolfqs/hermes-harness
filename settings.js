@@ -95,6 +95,11 @@
       exportingConfig: '导出中…',
       exportConfigDone: '配置已导出（不含密钥）。',
       exportConfigFailed: '导出配置失败',
+      exportSupportBundle: '导出支持包',
+      exportingSupportBundle: '正在导出…',
+      exportSupportBundleDone: '支持包已导出（已脱敏，不含密钥）。',
+      exportSupportBundleTruncated: '支持包已导出（超过 256 KB，已截断部分历史记录）。',
+      exportSupportBundleFailed: '导出支持包失败',
       importPreview: '预览导入配置',
       importPreviewing: '读取中…',
       importSelectFile: '请先选择配置文件。',
@@ -412,6 +417,11 @@
       exportingConfig: 'Exporting…',
       exportConfigDone: 'Config exported (no secrets).',
       exportConfigFailed: 'Could not export config',
+      exportSupportBundle: 'Export support bundle',
+      exportingSupportBundle: 'Exporting…',
+      exportSupportBundleDone: 'Support bundle exported (redacted, no secrets).',
+      exportSupportBundleTruncated: 'Support bundle exported (truncated to fit 256 KB limit).',
+      exportSupportBundleFailed: 'Could not export support bundle',
       importPreview: 'Preview import',
       importPreviewing: 'Reading…',
       importSelectFile: 'Choose a config file first.',
@@ -729,6 +739,11 @@
       exportingConfig: 'エクスポート中…',
       exportConfigDone: '設定をエクスポートしました（秘密情報なし）。',
       exportConfigFailed: '設定のエクスポートに失敗しました',
+      exportSupportBundle: 'サポートバンドルを出力',
+      exportingSupportBundle: '出力中…',
+      exportSupportBundleDone: 'サポートバンドルを出力しました（マスク済み・秘密情報なし）。',
+      exportSupportBundleTruncated: 'サポートバンドルを出力しました（256 KB 上限のため一部履歴を省略）。',
+      exportSupportBundleFailed: 'サポートバンドルの出力に失敗しました',
       importPreview: 'インポートをプレビュー',
       importPreviewing: '読み込み中…',
       importSelectFile: '先に設定ファイルを選択してください。',
@@ -1046,6 +1061,11 @@
       exportingConfig: '내보내는 중…',
       exportConfigDone: '설정을 내보냈습니다(비밀 정보 없음).',
       exportConfigFailed: '설정 내보내기 실패',
+      exportSupportBundle: '지원 번들 내보내기',
+      exportingSupportBundle: '내보내는 중…',
+      exportSupportBundleDone: '지원 번들을 내보냈습니다(마스킹됨, 비밀 정보 없음).',
+      exportSupportBundleTruncated: '지원 번들을 내보냈습니다(256 KB 제한으로 일부 기록 생략).',
+      exportSupportBundleFailed: '지원 번들 내보내기 실패',
       importPreview: '가져오기 미리보기',
       importPreviewing: '읽는 중…',
       importSelectFile: '먼저 설정 파일을 선택하세요.',
@@ -1323,6 +1343,7 @@
     $('transfer-title').textContent = t.transferTitle;
     $('transfer-help').textContent = t.transferHelp;
     $('export-config-btn').textContent = t.exportConfig;
+    $('export-support-bundle-btn').textContent = t.exportSupportBundle;
     $('import-preview-btn').textContent = t.importPreview;
     $('import-apply-btn').textContent = t.importApply;
     $('mode-label').textContent = t.modeLabel;
@@ -2900,6 +2921,36 @@
     } finally {
       btn.disabled = false;
       btn.textContent = t.exportConfig;
+    }
+  });
+
+  $('export-support-bundle-btn').addEventListener('click', async function () {
+    var btn = $('export-support-bundle-btn');
+    btn.disabled = true;
+    btn.textContent = t.exportingSupportBundle;
+    try {
+      var res = await request('export-support-bundle', { config: collectForm() }, 15000);
+      if (res.ok && res.result && res.result.ok && typeof res.result.text === 'string') {
+        var blob = new Blob([res.result.text], { type: 'application/json;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = res.result.filename || 'hermes-harness-support.json';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        setMessage(res.result.truncated ? t.exportSupportBundleTruncated : t.exportSupportBundleDone, 'success');
+      } else {
+        var err = (res.result && res.result.error) || res.error || 'worker-failed';
+        setMessage(t.exportSupportBundleFailed + ': ' + errorText(err), 'error');
+      }
+    } catch (e) {
+      setMessage(t.exportSupportBundleFailed, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t.exportSupportBundle;
     }
   });
 

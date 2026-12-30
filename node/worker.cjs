@@ -21,6 +21,7 @@ const healthHistory = require('./health-history.cjs');
 const modelCache = require('./model-cache.cjs');
 const statusCache = require('./status-cache.cjs');
 const configTransfer = require('./config-transfer.cjs');
+const supportBundle = require('./support-bundle.cjs');
 const syncHistory = require('./sync-history.cjs');
 const yamlBackup = require('./yaml-backup.cjs');
 const yamlDiff = require('./yaml-diff.cjs');
@@ -874,6 +875,15 @@ function exportConnectionConfig(params) {
   const resolved = diagnosticConfig(params);
   if (!resolved.ok) return { ok: false, error: resolved.error };
   return configTransfer.exportConfig(resolved.cfg);
+}
+
+function exportSupportBundleResult(params) {
+  const resolved = diagnosticConfig(params);
+  const cfg = resolved.ok ? resolved.cfg : readConfig();
+  return supportBundle.buildSupportBundle({
+    config: cfg,
+    pluginVersion: pluginVersion(),
+  });
 }
 
 function previewImportedConfig(params) {
@@ -2577,6 +2587,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (req.method === 'exportConfig') {
     reply({ jsonrpc: '2.0', id, result: exportConnectionConfig(params) });
+    return;
+  }
+  if (req.method === 'exportSupportBundle') {
+    reply({ jsonrpc: '2.0', id, result: exportSupportBundleResult(params) });
     return;
   }
   if (req.method === 'previewImportConfig') {

@@ -41,6 +41,8 @@
 
 设置页可以把非密钥连接配置导出为 `hermes-harness-config-YYYYMMDD-HHMMSS.json`（仅含 schemaVersion、exportedAt、generator 与白名单配置字段；不导出 API Token、密钥、缓存、日志或历史，`allowInsecureHttp` 始终重置为 false）。导入预览限制 64 KB，校验 schema 版本与字段白名单，列出字段差异与警告（不兼容路径、缺失可执行文件/profile/SSH 私钥、明文 HTTP 确认），只填入表单不会自动保存。导入明文 HTTP 时保持 `allowInsecureHttp: false`，需要重新勾选风险确认；导入 HTTP 配置后需重新填写 API Token 才能保存。
 
+诊断操作栏另提供“导出支持包”按钮（`hermes-harness-support-YYYYMMDD-HHMMSS.json`），汇总平台信息、白名单非密钥配置（`allowInsecureHttp: false`）、健康摘要、健康/同步/诊断历史与最新脱敏诊断报告；总大小限制 256 KB（超出时按旧条目或长报告截断并标记 `truncated: true`），不读取 `.env`、保险库、供应商 auth 或 profile 配置全文，损坏或缺失的历史文件按空历史处理。
+
 插件逻辑页对同步、桥接配置、状态发布和状态检测做单飞串行化，避免启动、设置保存、状态工具和定时检查互相覆盖；定时同步和状态刷新采用抖动间隔，连续失败时指数退避并保留最后一次可用结果。HTTP 模式为建会话、模型目录、审批和取消请求设置超时，SSE 流按连接与空闲超时保护；取消会话时会中止 SSE 并尽力调用远端 `/v1/runs/{id}/stop`，审批请求支持超时并返回拒绝。
 
 ## 快速连接与连接健康

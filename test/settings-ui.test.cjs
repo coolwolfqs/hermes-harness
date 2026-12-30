@@ -322,6 +322,14 @@ function buildSettingsHarness(options) {
         return { type: 'health-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: (options && Array.isArray(options.healthHistoryEntries)) ? options.healthHistoryEntries : [
           { at: now.getTime() - 60000, state: 'degraded', reasonCode: 'provider-drift', mode: 'local', targetLabel: 'TestBook · cindy', failureCount: 0, lastError: 'provider-drift' },
         ] } };
+      case 'export-support-bundle':
+        if (options && options.exportSupportBundle) return Object.assign({ type: 'export-support-bundle-result', reqId: msg.reqId }, options.exportSupportBundle);
+        return { type: 'export-support-bundle-result', reqId: msg.reqId, ok: true, result: {
+          ok: true,
+          filename: 'hermes-harness-support-20261230-101112.json',
+          truncated: false,
+          text: JSON.stringify({ schemaVersion: 1, generator: 'hermes-harness' }),
+        } };
       case 'clear-health-history':
         if (options && options.clearHealthHistory) return Object.assign({ type: 'clear-health-history-result', reqId: msg.reqId }, options.clearHealthHistory);
         healthHistoryCleared = true;
@@ -1203,4 +1211,21 @@ test('settings page renders merged sync history repeat counts and changes', asyn
   assert.match(text, /连续 5 次/);
   assert.match(text, /已变更/);
   assert.match(text, /newapi/);
+});
+
+test('settings page exports support bundle and handles failure state', async () => {
+  const h = buildSettingsHarness();
+  await h.waitFor(() => h.elements['export-support-bundle-btn'].textContent === '导出支持包', 'support bundle button');
+  await h.elements['export-support-bundle-btn'].click();
+  await h.waitFor(() => h.elements['message'].textContent.includes('支持包已导出'), 'support bundle exported');
+  assert.ok(h.requests.some((r) => r.type === 'export-support-bundle'));
+  assert.equal(h.elements['export-support-bundle-btn'].disabled, false);
+
+  const failed = buildSettingsHarness({
+    exportSupportBundle: { ok: false, error: 'worker-failed' },
+  });
+  await failed.waitFor(() => failed.elements['export-support-bundle-btn'].textContent === '导出支持包', 'support bundle button failed');
+  await failed.elements['export-support-bundle-btn'].click();
+  await failed.waitFor(() => failed.elements['message'].textContent.includes('导出支持包失败'), 'support bundle failed message');
+  assert.equal(failed.elements['export-support-bundle-btn'].disabled, false);
 });
