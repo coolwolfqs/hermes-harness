@@ -1974,7 +1974,7 @@ async function connectionHealth(params, request) {
   const cfg = resolved.cfg;
   const light = !!(params && params.light === true);
   const force = !!(params && params.refresh === true);
-  const status = await getStatusWithCache(cfg, request, { refresh: force && !light });
+  const status = await getStatusWithCache(cfg, request, { refresh: force });
   const statusOk = status && status.ok === true;
   const modelStatus = Object.assign(modelCache.statusFor(cfg), {
     refreshing: modelsInFlight.has(modelCache.keyFor(cfg)),

@@ -1590,6 +1590,8 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
   let syncCalls = 0;
   let statusCalls = 0;
   let healthCalls = 0;
+  const statusReqs = [];
+  const healthReqs = [];
   let failSync = false;
   let activeSyncs = 0;
   let maxActiveSyncs = 0;
@@ -1612,10 +1614,16 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
         async request(req) {
           if (req.method === 'status') {
             statusCalls += 1;
-            return { ok: true, result: { ok: true, output: 'Hermes Agent v1.2.3', mode: 'local' } };
+            statusReqs.push({ params: req.params, timeoutMs: req.timeoutMs });
+            return { ok: true, result: {
+              ok: true, output: 'Hermes Agent v1.2.3\nEXTRA STATUS DETAIL', mode: 'local', target: 'profile work',
+              hostLabel: 'MyHost', targetLabel: 'MyHost · work',
+              modelCache: { source: 'local', hasCache: true, fresh: true, stale: false, modelCount: 2, lastError: null, refreshing: false },
+            } };
           }
           if (req.method === 'connectionHealth') {
             healthCalls += 1;
+            healthReqs.push({ params: req.params, timeoutMs: req.timeoutMs });
             return { ok: true, result: {
               ok: true, state: 'degraded', reasonCode: 'provider-drift', mode: 'local',
               hostLabel: 'MyHost', targetLabel: 'MyHost · work', generatedAt: '2026-12-24T00:00:00.000Z',
@@ -1733,6 +1741,37 @@ test('logic page serializes sync and exposes structured sync diagnostics', async
   assert.equal(recovered.result.sync.status, 'ok');
   assert.equal(recovered.result.sync.failureCount, 0);
   assert.equal(recovered.result.sync.lastError, null);
+  assert.equal(recovered.result.output.includes('EXTRA STATUS DETAIL'), true);
+  assert.ok(recovered.result.publish && recovered.result.publish.sync);
+
+  const statusReqsBefore = statusReqs.length;
+  const healthReqsBefore = healthReqs.length;
+  await hostHandler({ type: 'tool-call', tool: 'hermes_status', callId: 'call-4', args: { refresh: true, compact: true } });
+  const compactRes = sent.find((m) => m.type === 'tool-result' && m.callId === 'call-4');
+  assert.ok(compactRes && compactRes.ok);
+  const refreshStatusReq = statusReqs[statusReqsBefore];
+  assert.deepEqual(JSON.parse(JSON.stringify(refreshStatusReq.params)), { refresh: true });
+  assert.equal(refreshStatusReq.timeoutMs, 25000);
+  const refreshHealthReq = healthReqs[healthReqsBefore];
+  assert.deepEqual(JSON.parse(JSON.stringify(refreshHealthReq.params)), { refresh: true, light: true });
+  assert.equal(compactRes.result.ok, true);
+  assert.equal(compactRes.result.mode, 'local');
+  assert.equal(compactRes.result.target, 'profile work');
+  assert.equal(compactRes.result.version, '1.2.3');
+  assert.equal(compactRes.result.hostLabel, 'MyHost');
+  assert.equal(compactRes.result.targetLabel, 'MyHost · work');
+  assert.equal(compactRes.result.output, undefined);
+  assert.equal(compactRes.result.models, undefined);
+  assert.equal(compactRes.result.modelCache.modelCount, 2);
+  assert.equal(compactRes.result.sync.status, 'ok');
+  assert.equal(compactRes.result.sync.baseUrl, undefined);
+  assert.equal(compactRes.result.publish.http, 200);
+  assert.equal(compactRes.result.publish.available, true);
+  assert.equal(compactRes.result.publish.models, 0);
+  assert.equal(compactRes.result.publish.sync, undefined);
+  assert.equal(compactRes.result.publish.modelCache, undefined);
+  assert.equal(compactRes.result.health.state, 'degraded');
+  assert.ok(!JSON.stringify(compactRes.result).includes('EXTRA STATUS DETAIL'));
 });
 
 test('HTTP ACP parses chunked CRLF multi-line SSE and aborts cancelled streams', async () => {
@@ -3492,6 +3531,18 @@ if (args.some((a) => String(a).includes('acp'))) {
     assert.equal(health.result.components.hermes.failureCount, 2);
     assert.equal(health.result.components.hermes.lastSuccessAt, firstSuccessAt);
     assert.ok(health.result.nextRetryAt > 0);
+    assert.equal(health.result.components.gateway.probed, false);
+    assert.equal(health.result.components.gateway.probeState, 'unknown');
+
+    // light:true + refresh:true must force a status refresh while still skipping gateway probes.
+    const logBeforeLightRefresh = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+    const lightRefreshed = await firstWorker.call('connectionHealth', { config: cfg.config, light: true, refresh: true });
+    const logAfterLightRefresh = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+    assert.equal(lightRefreshed.result.state, 'blocked');
+    assert.equal(lightRefreshed.result.failureCount, 3);
+    assert.equal(lightRefreshed.result.components.gateway.probed, false);
+    assert.equal(lightRefreshed.result.components.gateway.probeState, 'unknown');
+    assert.equal(logAfterLightRefresh, logBeforeLightRefresh + 2, 'light+refresh must re-run status check without gateway probe');
   } finally {
     firstWorker.stop();
   }
@@ -3502,11 +3553,11 @@ if (args.some((a) => String(a).includes('acp'))) {
     assert.equal(fromDisk.result.ok, false);
     assert.equal(fromDisk.result.cache.hit, true);
     assert.equal(fromDisk.result.cache.source, 'disk');
-    assert.equal(fromDisk.result.failureCount, 2);
+    assert.equal(fromDisk.result.failureCount, 3);
     assert.equal(fromDisk.result.lastSuccessAt, firstSuccessAt);
     assert.match(fromDisk.result.lastSuccess.output, /v1\.2\.3/);
-    assert.equal(fromDisk.result.cache.ttlMs, 60000);
-    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, logCount + 2, 'restart must reuse failure cache within backoff');
+    assert.equal(fromDisk.result.cache.ttlMs, 120000);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, logCount + 4, 'restart must reuse failure cache within backoff');
 
     fs.unlinkSync(flag);
     const recovered = await secondWorker.call('status', { refresh: true });

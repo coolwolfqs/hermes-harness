@@ -11,10 +11,19 @@
   "tools": [
     {
       "name": "hermes_status",
-      "description": "检查 Hermes 引擎：按当前设置检查本机 profile、SSH 节点或 HTTP API 的 Hermes 版本、连接与 ACP 依赖，同时向 Cindy 重新上报引擎状态、权限模式与模型列表。",
+      "description": "检查 Hermes 引擎：按当前设置检查本机 profile、SSH 节点或 HTTP API 的 Hermes 版本、连接与 ACP 依赖，同时向 Cindy 重新上报引擎状态、权限模式与模型列表。支持可选参数 refresh（强制实时检查）与 compact（仅返回精简摘要）。",
       "parameters": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "description": "强制绕过状态缓存并执行实时状态检查。"
+          },
+          "compact": {
+            "type": "boolean",
+            "description": "仅返回精简状态摘要，不包含完整 status.output、原始 publish.sync 与模型清单。"
+          }
+        }
       }
     }
   ],

@@ -265,6 +265,52 @@ function summarizeHealthForTool(health) {
   return out;
 }
 
+function pickDefined(source, keys) {
+  const result = {};
+  if (!source || typeof source !== 'object') return result;
+  for (const key of keys) {
+    if (source[key] !== undefined && source[key] !== null) result[key] = source[key];
+  }
+  return result;
+}
+
+function summarizeStatusForTool(statusResult, publish, providerSync, healthSummary) {
+  const st = statusResult && typeof statusResult === 'object' ? statusResult : {};
+  const versionMatch = /v(\d+\.\d+\.\d+)/.exec(typeof st.output === 'string' ? st.output : '');
+  const out = {
+    ok: st.ok === true,
+    mode: typeof st.mode === 'string' ? st.mode : '',
+    target: typeof st.target === 'string' ? st.target : '',
+    version: versionMatch ? versionMatch[1] : (typeof st.version === 'string' ? st.version : ''),
+  };
+  if (typeof st.hostLabel === 'string' && st.hostLabel) out.hostLabel = st.hostLabel;
+  if (typeof st.targetLabel === 'string' && st.targetLabel) out.targetLabel = st.targetLabel;
+  if (!out.ok) {
+    if (st.error) out.error = safeMessage(st.error);
+    if (st.errorCode) out.errorCode = errorCode(st.errorCode);
+  }
+  if (st.cache && typeof st.cache === 'object') {
+    out.cache = pickDefined(st.cache, ['hit', 'source', 'ageMs', 'ttlMs', 'stale', 'refreshing', 'storedAt', 'nextRefreshAt', 'nextRetryAt']);
+  }
+  const rawModelCache = (st.modelCache && typeof st.modelCache === 'object')
+    ? st.modelCache
+    : (publish && publish.modelCache && typeof publish.modelCache === 'object' ? publish.modelCache : null);
+  if (rawModelCache) {
+    out.modelCache = pickDefined(rawModelCache, ['source', 'hasCache', 'fresh', 'stale', 'modelCount', 'lastSuccessAt', 'nextRefreshAt', 'lastError', 'refreshing']);
+  }
+  if (providerSync && typeof providerSync === 'object') {
+    out.sync = pickDefined(providerSync, ['ok', 'status', 'skipped', 'changed', 'reason', 'error', 'providerId', 'scope', 'auto', 'autoSource', 'hermesProvider', 'operationId', 'lastAttemptAt', 'lastSuccessAt', 'failureCount', 'lastError', 'nextCheckAt']);
+  }
+  if (publish && typeof publish === 'object') {
+    const pub = pickDefined(publish, ['http', 'available', 'models', 'error', 'message', 'skipped']);
+    if (typeof pub.error === 'string') pub.error = safeMessage(pub.error);
+    if (typeof pub.message === 'string') pub.message = safeMessage(pub.message);
+    out.publish = pub;
+  }
+  if (healthSummary) out.health = healthSummary;
+  return out;
+}
+
 function scheduleNextSync(delayOverride) {
   if (lifecycleStopped || typeof window === 'undefined' || typeof setTimeout !== 'function') return;
   if (!cindy || !cindy.node) return;
@@ -295,19 +341,28 @@ cindy.onHostMessage(async function (msg) {
     return;
   }
   if (msg.type !== 'tool-call' || msg.tool !== 'hermes_status') return;
+  const args = msg.args && typeof msg.args === 'object' ? msg.args : {};
+  const refresh = args.refresh === true;
+  const compact = args.compact === true;
   const providerSync = await syncProviderFromCindy(true);
   await syncBridge(true);
-  const r = await cindy.node.request({ method: 'status', params: {} });
+  const statusReq = refresh
+    ? { method: 'status', params: { refresh: true }, timeoutMs: 25000 }
+    : { method: 'status', params: {} };
+  const r = await cindy.node.request(statusReq);
   let publish;
   try { publish = await publishHarness(true, r || null); } catch (e) { publish = { error: 'worker-failed', message: safeMessage(e) }; }
   let health = null;
   try {
-    const h = await cindy.node.request({ method: 'connectionHealth', params: { light: true }, timeoutMs: 15000 });
+    const healthParams = refresh ? { refresh: true, light: true } : { light: true };
+    const h = await cindy.node.request({ method: 'connectionHealth', params: healthParams, timeoutMs: refresh ? 25000 : 15000 });
     if (h && h.ok && h.result) health = h.result;
   } catch { /* health summary is optional for the tool result */ }
-  const toolResult = Object.assign({}, r.result, { publish, sync: providerSync });
   const healthSummary = summarizeHealthForTool(health);
-  if (healthSummary) toolResult.health = healthSummary;
+  const toolResult = compact
+    ? summarizeStatusForTool(r.result, publish, providerSync, healthSummary)
+    : Object.assign({}, r.result, { publish, sync: providerSync });
+  if (!compact && healthSummary) toolResult.health = healthSummary;
   await cindy.send(r.ok
     ? { type: 'tool-result', callId: msg.callId, ok: true, result: toolResult }
     : { type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'NODE_REQUEST_FAILED', message: r.message });

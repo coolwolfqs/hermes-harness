@@ -4,7 +4,7 @@
   "whenToUse": "Hermes 実行エンジンが利用可能か確認する場合、Hermes エンジンの起動失敗を診断する場合、またはローカル profile、SSH ノード、HTTP API のアドレスを設定する場合に使用します。",
   "tools": {
     "hermes_status": {
-      "description": "Hermes エンジンを確認します。現在の設定に応じてローカル profile、SSH ノード、または HTTP API の Hermes バージョン、接続、ACP 依存関係を確認し、エンジン状態、権限モード、モデル一覧を Cindy に再報告します。"
+      "description": "Hermes エンジンを確認します。現在の設定に応じてローカル profile、SSH ノード、または HTTP API の Hermes バージョン、接続、ACP 依存関係を確認し、エンジン状態、権限モード、モデル一覧を Cindy に再報告します。任意パラメータ refresh（キャッシュをバイパスして即時確認）と compact（簡易サマリーのみ返す）に対応します。"
     }
   },
   "node": {

@@ -123,6 +123,11 @@ test('supported UI locales, docs mappings and settings elements are consistent',
 
   assert.ok(ghost.locales && typeof ghost.locales === 'object', 'ghost.json locales mapping missing');
   assert.equal(ghost.locales.en, 'locales/en.json');
+  const statusTool = Array.isArray(ghost.tools) && ghost.tools.find((t) => t && t.name === 'hermes_status');
+  assert.ok(statusTool && statusTool.parameters && statusTool.parameters.type === 'object');
+  assert.equal(statusTool.parameters.properties.refresh.type, 'boolean');
+  assert.equal(statusTool.parameters.properties.compact.type, 'boolean');
+  assert.equal(statusTool.parameters.required, undefined);
   for (const lang of ['en', 'zh-CN', 'ja', 'ko']) {
     const rel = ghost.locales[lang];
     assert.ok(rel, 'missing ghost locale mapping ' + lang);
