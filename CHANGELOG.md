@@ -4,11 +4,12 @@
 
 ## `1.22.0`（开发中）
 
-- 状态：M1 同步历史去噪、M2 `hermes_status` 参数化、M3 脱敏支持包导出已完成（2026-12-30）；M4 待开发；版本号仍为 `1.21.0`，未提审、未打标签、未发布
+- 状态：M1–M4 开发与回归验证均已完成（2026-12-30）；版本号仍为 `1.21.0`，待用户确认后升版 `1.22.0`、打包提审与打标签
 - 主要变更：
   - **M1 同步历史去噪（完成）**：`node/sync-history.cjs` 升级 v2，连续相同的成功且无变化同步合并为一条（`repeatCount`、`firstAt`、`lastAt`，`operationId`/`durationMs` 取最近一次）；变更、失败、警告、备份与签名变化不合并；兼容读取 v1 并压缩迁移，新增 256 KB 文件上限与损坏回退；设置页同步历史显示连续次数与起始时间，四语言文案补齐。
   - **M2 `hermes_status` 参数化与按需刷新（完成）**：`ghost.json` 为 `hermes_status` 增加可选 boolean 参数 `refresh` / `compact` 并同步四语言工具描述；`main.js` 按 `refresh:true` 强制刷新 `status`（25s 超时）和 `connectionHealth({ refresh: true, light: true })`，按 `compact:true` 仅返回精简摘要（不含完整 `status.output`、原始 `publish.sync` 与模型清单），无参数保持向后兼容；`connectionHealth` 在 `light:true` + `refresh:true` 时刷新状态缓存且仍不探测本机 Gateway。
   - **M3 脱敏支持包导出（完成）**：新增 `node/support-bundle.cjs`（`schemaVersion`、`platform`、白名单非密钥配置、健康摘要、健康/同步/诊断历史与最新脱敏报告，上限 256 KB 超出截断并标记 `truncated` / `truncatedSections`，深度脱敏且不读 `.env`/保险库/auth）；worker 新增 `exportSupportBundle` RPC，主页面转发 `export-support-bundle`；设置页诊断操作栏新增“导出支持包”下载按钮与四语言文案。
+  - **M4 跨平台边界与可访问性收口（完成）**：`node/paths.cjs` 的 `cindyDataDirs` 在显式设置 `CINDY_DATA_DIR` 时仅使用列出的目录，不再追加平台默认 Cindy 目录；设置页 `status-badge` / `health-state` 增加 `role="status"`，`message` / `health-summary` / `health-history` / `diagnostics-history` / `sync-history` 增加 `aria-live="polite"`；补齐 Windows 模拟隔离测试与可访问性布局断言，四份 README 与发布记录同步更新。
 
 ## `1.21.0`
 

@@ -206,6 +206,7 @@ function cindyDataDirs(options) {
     for (const part of env.CINDY_DATA_DIR.split(delimiter)) {
       if (part.trim()) dirs.push(part.trim());
     }
+    if (dirs.length) return dedupe(dirs);
   }
   if (platform === 'win32') {
     const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');

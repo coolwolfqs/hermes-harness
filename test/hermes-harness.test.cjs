@@ -1559,11 +1559,26 @@ test('paths resolve Cindy data dirs and non-empty database candidates newest fir
 
   assert.deepEqual(paths.cindyDataDirs({ home, platform: 'darwin', env: {} }), [cindy]);
   const custom = paths.cindyDataDirs({ home, platform: 'linux', env: { CINDY_DATA_DIR: '/one:/two', XDG_CONFIG_HOME: '/cfg' } });
-  assert.deepEqual(custom.map((p) => p.replace(/\\/g, '/')), ['/one', '/two', '/cfg/Cindy']);
+  assert.deepEqual(custom.map((p) => p.replace(/\\/g, '/')), ['/one', '/two']);
   const candidates = paths.cindyDbCandidates({ home, platform: 'darwin', env: {} });
   assert.deepEqual(candidates, [topDb, ownerDb, oldDb]);
-  const winDirs = paths.cindyDataDirs({ home, platform: 'win32', env: { APPDATA: path.join(dir, 'roaming'), LOCALAPPDATA: path.join(dir, 'local') } });
-  assert.deepEqual(winDirs, [path.join(dir, 'roaming', 'Cindy'), path.join(dir, 'local', 'Cindy')]);
+  const roamingDir = path.join(dir, 'roaming');
+  const localDir = path.join(dir, 'local');
+  const winDirs = paths.cindyDataDirs({ home, platform: 'win32', env: { APPDATA: roamingDir, LOCALAPPDATA: localDir } });
+  assert.deepEqual(winDirs, [path.join(roamingDir, 'Cindy'), path.join(localDir, 'Cindy')]);
+  const isolatedWin = path.join(dir, 'isolated-cindy');
+  const roamingCindy = path.join(roamingDir, 'Cindy');
+  const localCindy = path.join(localDir, 'Cindy');
+  fs.mkdirSync(isolatedWin, { recursive: true });
+  fs.mkdirSync(roamingCindy, { recursive: true });
+  fs.mkdirSync(localCindy, { recursive: true });
+  const isolatedDb = path.join(isolatedWin, 'cindy-isolated.db');
+  fs.writeFileSync(isolatedDb, 'x');
+  fs.writeFileSync(path.join(roamingCindy, 'cindy-roaming.db'), 'x');
+  fs.writeFileSync(path.join(localCindy, 'cindy-local.db'), 'x');
+  const winEnv = { APPDATA: roamingDir, LOCALAPPDATA: localDir, CINDY_DATA_DIR: isolatedWin };
+  assert.deepEqual(paths.cindyDataDirs({ home, platform: 'win32', env: winEnv }), [isolatedWin]);
+  assert.deepEqual(paths.cindyDbCandidates({ home, platform: 'win32', env: winEnv }), [isolatedDb]);
 });
 
 test('worker reports missing SSH target clearly when SSH host is empty', async () => {

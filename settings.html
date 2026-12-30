@@ -90,19 +90,19 @@
 <body>
   <div class="head">
     <div class="title" id="title">Hermes Harness</div>
-    <span class="badge" id="status-badge" data-tone="neutral">—</span>
+    <span class="badge" id="status-badge" role="status" data-tone="neutral">—</span>
   </div>
   <p class="note" id="intro"></p>
   <p class="help" id="identity-summary" hidden></p>
-  <p class="note" id="message" hidden></p>
+  <p class="note" id="message" role="status" aria-live="polite" hidden></p>
   <p class="help" id="sync-status"></p>
   <p class="help" id="model-cache-status"></p>
 
   <div class="section" id="health-section">
     <div class="section-title" id="health-title"></div>
     <p class="help" id="health-help"></p>
-    <p><span class="badge" id="health-state" data-tone="neutral">—</span></p>
-    <p class="help" id="health-summary"></p>
+    <p><span class="badge" id="health-state" role="status" data-tone="neutral">—</span></p>
+    <p class="help" id="health-summary" aria-live="polite"></p>
     <pre class="help mono preview" id="health-components" hidden></pre>
     <p class="help" id="health-times"></p>
     <div class="actions">
@@ -117,7 +117,7 @@
   <div class="section" id="health-history-section">
     <div class="section-title" id="health-history-title"></div>
     <p class="help" id="health-history-help"></p>
-    <pre class="help mono preview" id="health-history" hidden></pre>
+    <pre class="help mono preview" id="health-history" aria-live="polite" hidden></pre>
     <div class="actions">
       <button id="clear-health-history-btn" type="button"></button>
     </div>
@@ -288,7 +288,7 @@
     <div class="actions">
       <button id="clear-diagnostics-history-btn" type="button"></button>
     </div>
-    <pre class="help mono preview" id="diagnostics-history"></pre>
+    <pre class="help mono preview" id="diagnostics-history" aria-live="polite"></pre>
     <div class="backup-list" id="diagnostics-history-list"></div>
     <pre class="help mono preview" id="diagnostics-history-detail" hidden></pre>
   </div>
@@ -299,7 +299,7 @@
     <div class="actions">
       <button id="clear-history-btn" type="button"></button>
     </div>
-    <pre class="help mono preview" id="sync-history"></pre>
+    <pre class="help mono preview" id="sync-history" aria-live="polite"></pre>
   </div>
 
   <div class="section">

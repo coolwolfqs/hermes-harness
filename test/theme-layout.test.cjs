@@ -20,6 +20,13 @@ test('settings page defines responsive, theme-aware layout and accessible button
   }
   assert.match(html, /overflow-wrap: anywhere/);
   assert.match(html, /\[hidden\] \{ display: none !important; \}/);
+  assert.match(html, /id="status-badge"[^>]*role="status"/);
+  assert.match(html, /id="health-state"[^>]*role="status"/);
+  assert.match(html, /id="message"[^>]*aria-live="polite"/);
+  assert.match(html, /id="health-summary"[^>]*aria-live="polite"/);
+  assert.match(html, /id="health-history"[^>]*aria-live="polite"/);
+  assert.match(html, /id="diagnostics-history"[^>]*aria-live="polite"/);
+  assert.match(html, /id="sync-history"[^>]*aria-live="polite"/);
 
   const buttonTags = html.match(/<button\b[^>]*>/g) || [];
   assert.ok(buttonTags.length >= 13);
