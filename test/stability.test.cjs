@@ -215,7 +215,10 @@ test('concurrent profile syncs serialize with one backup and recover from corrup
     assert.equal(backups.result.backups.length, 1);
     const history = await worker.call('syncHistory', {});
     assert.equal(history.result.ok, true);
-    assert.equal(history.result.entries.length, 3);
+    const total = history.result.entries.reduce((sum, entry) => sum + (entry.repeatCount || 1), 0);
+    assert.equal(total, 3);
+    assert.equal(history.result.entries.filter((entry) => entry.changed === true).length, 1);
+    assert.ok(history.result.entries.some((entry) => entry.changed === false && (entry.repeatCount || 1) >= 2));
     for (const entry of history.result.entries) assert.equal(entry.ok, true);
     if (process.platform !== 'win32') {
       assert.equal(fs.statSync(path.join(dataDir, 'sync-history.json')).mode & 0o777, 0o600);

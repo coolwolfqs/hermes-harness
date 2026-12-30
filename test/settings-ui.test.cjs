@@ -199,6 +199,9 @@ function buildSettingsHarness(options) {
           ok: true, changed: true, providerId: 'newapi', baseUrl: 'http://10.1.1.22:3000/v1',
         } };
       case 'sync-history':
+        if (options && Array.isArray(options.syncHistoryEntries)) {
+          return { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: options.syncHistoryEntries } };
+        }
         return { type: 'sync-history-result', reqId: msg.reqId, ok: true, result: { ok: true, entries: empty ? [] : [
           { at: now.getTime(), ok: true, providerId: 'newapi', profile: 'cindy', scope: 'url', changed: true, changesCount: 2, auto: true },
         ] } };
@@ -1185,4 +1188,19 @@ test('settings page refreshes health on visibility/focus, dedupes in-flight requ
   await h3.waitFor(() => h3.elements['health-state'].textContent === '不可用', 'latest response rendered');
   await h3.wait(110);
   assert.equal(h3.elements['health-state'].textContent, '不可用', 'older response must not overwrite the newest health state');
+});
+
+
+test('settings page renders merged sync history repeat counts and changes', async () => {
+  const now = Date.now();
+  const h = buildSettingsHarness({ syncHistoryEntries: [
+    { at: now, firstAt: now - 600000, lastAt: now, ok: true, providerId: 'newapi', profile: 'cindy', scope: 'url', changed: false, changesCount: 0, repeatCount: 5 },
+    { at: now - 700000, ok: true, providerId: 'newapi', profile: 'cindy', scope: 'url', changed: true, changesCount: 2 },
+  ] });
+  await h.waitFor(() => h.elements['sync-history'].textContent.includes('连续 5 次'), 'merged sync history');
+  const text = h.elements['sync-history'].textContent;
+  assert.match(text, /无变更/);
+  assert.match(text, /连续 5 次/);
+  assert.match(text, /已变更/);
+  assert.match(text, /newapi/);
 });

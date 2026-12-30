@@ -2687,6 +2687,17 @@ test('worker sync creates YAML backups, records redacted history and restores ba
     assert.equal(history2.result.entries.length, 2);
     assert.equal(history2.result.entries[0].changed, false);
 
+    // A third unchanged sync merges into the same history entry.
+    const third = await worker.call('syncFromCindy', {});
+    assert.equal(third.result.ok, true);
+    assert.equal(third.result.changed, false);
+    const history3 = await worker.call('syncHistory', {});
+    assert.equal(history3.result.entries.length, 2);
+    assert.equal(history3.result.entries[0].changed, false);
+    assert.equal(history3.result.entries[0].repeatCount, 2);
+    assert.equal(history3.result.entries[0].lastAt, history3.result.entries[0].at);
+    assert.ok(history3.result.entries[0].firstAt < history3.result.entries[0].lastAt);
+
     // syncProvider also backs up before changing the config.
     const providerSync = await worker.call('syncProvider', { providerId: 'newapi', baseUrl: 'http://10.1.1.23:3000/v1' });
     assert.equal(providerSync.result.ok, true);

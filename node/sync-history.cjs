@@ -3,18 +3,25 @@
 /**
  * Persistent, redacted provider-sync history.
  * History entries never contain credentials or raw Hermes config content.
+ *
+ * Consecutive identical successful no-change syncs are merged into one entry
+ * with repeatCount/firstAt/lastAt so real changes and failures stay visible in
+ * the rolling window. Version 1 files are still readable and are upgraded to
+ * version 2 on the next write.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const paths = require('./paths.cjs');
 const { redactSensitiveText } = require('./diagnostics-report.cjs');
 const { writeFileAtomicSync } = require('./fs-atomic.cjs');
 
-const HISTORY_VERSION = 1;
+const HISTORY_VERSION = 2;
+const LEGACY_VERSION = 1;
 const MAX_ENTRIES = 20;
+const MAX_FILE_BYTES = 256 * 1024;
 const MAX_TEXT = 200;
+const MAX_REPEAT = 1000000;
 const SCOPES = new Set(['url', 'url+models', 'full']);
 
 function historyFile(options) {
@@ -24,6 +31,10 @@ function historyFile(options) {
 
 function nowOf(options) {
   return options && typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+}
+
+function validTime(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
 function cleanText(value, max) {
@@ -37,10 +48,14 @@ function cleanId(value) {
   return /^[A-Za-z0-9._-]{1,64}$/.test(trimmed) ? trimmed : '';
 }
 
-function sanitizeEntry(entry) {
+function sanitizeEntry(entry, now) {
   const input = entry && typeof entry === 'object' ? entry : {};
+  const fallback = validTime(now) ? now : nowOf({});
+  const at = validTime(input.at) ? input.at : fallback;
+  const firstAt = validTime(input.firstAt) && input.firstAt <= at ? input.firstAt : at;
+  const repeatRaw = Number.isFinite(input.repeatCount) && input.repeatCount >= 1 ? Math.floor(input.repeatCount) : 1;
   const out = {
-    at: typeof input.at === 'number' && Number.isFinite(input.at) ? input.at : nowOf({}),
+    at,
     ok: input.ok === true,
     providerId: cleanText(input.providerId, 64),
     profile: cleanText(input.profile, 64),
@@ -54,6 +69,9 @@ function sanitizeEntry(entry) {
     autoSource: cleanText(input.autoSource, 64),
     baseUrl: cleanText(input.baseUrl, 300),
     error: cleanText(input.error, MAX_TEXT),
+    repeatCount: Math.min(Math.max(repeatRaw, 1), MAX_REPEAT),
+    firstAt,
+    lastAt: at,
   };
   const opId = cleanId(input.operationId);
   if (opId) out.operationId = opId;
@@ -70,14 +88,52 @@ function validEntry(entry) {
     && typeof entry.ok === 'boolean');
 }
 
+function emptyHistory() {
+  return { version: HISTORY_VERSION, entries: [] };
+}
+
+/**
+ * Collapse adjacent mergeable entries with the same signature. Existing v1
+ * files containing repeated no-change successes are compacted on read, then
+ * persisted as v2 on the next write.
+ */
+function compactEntries(entries) {
+  const out = [];
+  for (const entry of entries) {
+    const last = out[out.length - 1];
+    if (last && isMergeable(last) && isMergeable(entry) && mergeSignature(last) === mergeSignature(entry)) {
+      const newerAt = Math.max(last.at, entry.at);
+      const olderAt = Math.min(last.firstAt || last.at, entry.firstAt || entry.at);
+      const merged = Object.assign({}, last, {
+        at: newerAt,
+        lastAt: newerAt,
+        firstAt: olderAt,
+        repeatCount: Math.min((last.repeatCount || 1) + (entry.repeatCount || 1), MAX_REPEAT),
+      });
+      out[out.length - 1] = merged;
+    } else {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
 function readHistory(options) {
   const file = historyFile(options);
-  let parsed;
-  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { version: HISTORY_VERSION, entries: [] }; }
-  if (!parsed || typeof parsed !== 'object' || parsed.version !== HISTORY_VERSION || !Array.isArray(parsed.entries)) {
-    return { version: HISTORY_VERSION, entries: [] };
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return emptyHistory();
+  } catch {
+    return emptyHistory();
   }
-  const entries = parsed.entries.filter(validEntry).map(sanitizeEntry).slice(0, MAX_ENTRIES);
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return emptyHistory(); }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.entries)
+    || (parsed.version !== HISTORY_VERSION && parsed.version !== LEGACY_VERSION)) {
+    return emptyHistory();
+  }
+  const sanitized = parsed.entries.filter(validEntry).map((entry) => sanitizeEntry(entry)).slice(0, MAX_ENTRIES);
+  const entries = compactEntries(sanitized).slice(0, MAX_ENTRIES);
   return { version: HISTORY_VERSION, entries };
 }
 
@@ -92,10 +148,54 @@ function writeHistory(history, options) {
   }
 }
 
+/**
+ * Only successful syncs that changed nothing, carried no warnings, produced no
+ * backup and reported no error may be coalesced with the previous entry.
+ */
+function isMergeable(entry) {
+  return !!(entry
+    && entry.ok === true
+    && entry.changed !== true
+    && entry.changesCount === 0
+    && (!Array.isArray(entry.warnings) || entry.warnings.length === 0)
+    && !entry.error
+    && !entry.backup);
+}
+
+function mergeSignature(entry) {
+  return JSON.stringify([
+    entry.ok === true,
+    entry.providerId || '',
+    entry.profile || '',
+    entry.scope || '',
+    entry.changed === true,
+    entry.changesCount || 0,
+    entry.auto === true,
+    entry.autoSource || '',
+    entry.baseUrl || '',
+    Array.isArray(entry.warnings) ? entry.warnings : [],
+    entry.error || '',
+    entry.backup || '',
+  ]);
+}
+
 function recordSync(entry, options) {
-  const safe = sanitizeEntry(entry);
-  if (!entry || typeof entry.at !== 'number') safe.at = nowOf(options);
+  const safe = sanitizeEntry(entry, nowOf(options));
   const history = readHistory(options);
+  const last = history.entries[0];
+  if (last && isMergeable(last) && isMergeable(safe) && mergeSignature(last) === mergeSignature(safe)) {
+    const merged = Object.assign({}, last, {
+      at: safe.at,
+      lastAt: safe.at,
+      firstAt: last.firstAt || last.at,
+      repeatCount: Math.min((last.repeatCount || 1) + 1, MAX_REPEAT),
+    });
+    if (safe.operationId) merged.operationId = safe.operationId;
+    if (safe.durationMs !== undefined) merged.durationMs = safe.durationMs;
+    history.entries[0] = merged;
+    writeHistory(history, options);
+    return merged;
+  }
   history.entries.unshift(safe);
   history.entries = history.entries.slice(0, MAX_ENTRIES);
   writeHistory(history, options);
@@ -107,17 +207,22 @@ function listHistory(options) {
 }
 
 function clearHistory(options) {
-  writeHistory({ version: HISTORY_VERSION, entries: [] }, options);
+  writeHistory(emptyHistory(), options);
   return { ok: true, entries: [] };
 }
 
 module.exports = {
   HISTORY_VERSION,
+  LEGACY_VERSION,
   MAX_ENTRIES,
+  MAX_FILE_BYTES,
   historyFile,
   sanitizeEntry,
   readHistory,
   writeHistory,
+  isMergeable,
+  mergeSignature,
+  compactEntries,
   recordSync,
   listHistory,
   clearHistory,

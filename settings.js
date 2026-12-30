@@ -239,7 +239,8 @@
       syncNowDone: '同步完成',
       syncNowFailed: '同步失败',
       syncHistoryTitle: '同步历史',
-      syncHistoryHelp: '最近 20 次 Cindy 供应商同步记录，不包含密钥或配置内容。',
+      syncHistoryHelp: '最近 20 条 Cindy 供应商同步记录（连续相同的无变化结果会合并显示），不包含密钥或配置内容。',
+      syncHistoryRepeated: function (count, since) { return '连续 ' + count + ' 次（自 ' + since + '）'; },
       syncHistoryEmpty: '暂无同步历史。',
       clearHistory: '清空历史',
       historyCleared: '已清空同步历史。',
@@ -555,7 +556,8 @@
       syncNowDone: 'Sync complete',
       syncNowFailed: 'Sync failed',
       syncHistoryTitle: 'Sync history',
-      syncHistoryHelp: 'Last 20 Cindy provider sync attempts. No keys or config contents are stored.',
+      syncHistoryHelp: 'Last 20 Cindy provider sync records; repeated identical no-change results are merged. No keys or config contents are stored.',
+      syncHistoryRepeated: function (count, since) { return 'repeated ' + count + '× since ' + since; },
       syncHistoryEmpty: 'No sync history yet.',
       clearHistory: 'Clear history',
       historyCleared: 'Sync history cleared.',
@@ -871,7 +873,8 @@
       syncNowDone: '同期完了',
       syncNowFailed: '同期に失敗しました',
       syncHistoryTitle: '同期履歴',
-      syncHistoryHelp: '直近 20 回の Cindy プロバイダー同期記録です。キーや設定内容は含みません。',
+      syncHistoryHelp: '直近 20 件の Cindy プロバイダー同期記録です。連続する同一の変更なし結果はまとめて表示します。キーや設定内容は含みません。',
+      syncHistoryRepeated: function (count, since) { return '連続 ' + count + ' 回（' + since + ' から）'; },
       syncHistoryEmpty: '同期履歴はまだありません。',
       clearHistory: '履歴を消去',
       historyCleared: '同期履歴を消去しました。',
@@ -1187,7 +1190,8 @@
       syncNowDone: '동기화 완료',
       syncNowFailed: '동기화 실패',
       syncHistoryTitle: '동기화 기록',
-      syncHistoryHelp: '최근 20회 Cindy 공급자 동기화 기록입니다. 키나 설정 내용은 저장하지 않습니다.',
+      syncHistoryHelp: '최근 20개 Cindy 공급자 동기화 기록입니다. 연속된 동일한 변경 없음 결과는 합쳐서 표시합니다. 키나 설정 내용은 저장하지 않습니다.',
+      syncHistoryRepeated: function (count, since) { return '연속 ' + count + '회 (' + since + '부터)'; },
       syncHistoryEmpty: '동기화 기록이 없습니다.',
       clearHistory: '기록 지우기',
       historyCleared: '동기화 기록을 지웠습니다.',
@@ -1726,6 +1730,11 @@
       if (e.scope) parts.push(e.scope);
       parts.push(e.changed ? t.historyChanged : t.historyNoChange);
       if (e.changesCount) parts.push(e.changesCount);
+      var repeat = Number.isFinite(Number(e.repeatCount)) && Number(e.repeatCount) > 1 ? Math.floor(Number(e.repeatCount)) : 1;
+      if (repeat > 1) {
+        var since = e.firstAt ? new Date(e.firstAt).toLocaleString() : '';
+        parts.push(t.syncHistoryRepeated(repeat, since));
+      }
       if (!e.ok && e.error) parts.push(e.error);
       lines.push(parts.filter(function (x) { return x !== '' && x !== undefined && x !== null; }).join(' · '));
     }

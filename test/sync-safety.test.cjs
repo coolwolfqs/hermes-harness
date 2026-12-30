@@ -93,3 +93,96 @@ test('yaml backups roll, validate names and read exact content', () => {
   assert.equal(backups.createBackup('work', '', Object.assign({}, options, { maxBackups: 1 })).ok, true);
   assert.equal(backups.listBackups('work', options).backups.length, 1);
 });
+
+test('sync history merges consecutive unchanged successes and keeps notable entries', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'sync-history.json');
+  const base = 1800000000000;
+  const unchanged = (at, extra) => Object.assign({
+    at, ok: true, providerId: 'newapi', profile: 'work', scope: 'url',
+    changed: false, changesCount: 0, auto: true, autoSource: 'hermes-profile',
+    baseUrl: 'https://api.example/v1', durationMs: 10,
+  }, extra || {});
+
+  for (let i = 0; i < 30; i++) {
+    history.recordSync(unchanged(base + i * 60000, { operationId: 'sync-' + i, durationMs: 10 + i }), { historyFile: file });
+  }
+  let entries = history.listHistory({ historyFile: file });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].repeatCount, 30);
+  assert.equal(entries[0].firstAt, base);
+  assert.equal(entries[0].lastAt, base + 29 * 60000);
+  assert.equal(entries[0].at, base + 29 * 60000);
+  assert.equal(entries[0].operationId, 'sync-29');
+  assert.equal(entries[0].durationMs, 39);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, history.HISTORY_VERSION);
+
+  // Failures, changes, warnings/backups and signature changes are never merged.
+  history.recordSync(unchanged(base + 30 * 60000, { ok: false, error: 'sync-failed' }), { historyFile: file });
+  entries = history.listHistory({ historyFile: file });
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].ok, false);
+  assert.equal(entries[0].repeatCount, 1);
+
+  history.recordSync(unchanged(base + 31 * 60000, { operationId: 'sync-a' }), { historyFile: file });
+  history.recordSync(unchanged(base + 32 * 60000, { operationId: 'sync-b' }), { historyFile: file });
+  entries = history.listHistory({ historyFile: file });
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0].repeatCount, 2);
+  assert.equal(entries[0].firstAt, base + 31 * 60000);
+  assert.equal(entries[0].operationId, 'sync-b');
+
+  history.recordSync(unchanged(base + 33 * 60000, { changed: true, changesCount: 2, backup: '20261217-150000-123-abcdef.yaml' }), { historyFile: file });
+  history.recordSync(unchanged(base + 34 * 60000, { baseUrl: 'https://other.example/v1' }), { historyFile: file });
+  history.recordSync(unchanged(base + 35 * 60000, { baseUrl: 'https://other.example/v1' }), { historyFile: file });
+  entries = history.listHistory({ historyFile: file });
+  assert.equal(entries.length, 5);
+  assert.equal(entries[0].repeatCount, 2);
+  assert.equal(entries[0].baseUrl, 'https://other.example/v1');
+  assert.equal(entries[1].changed, true);
+  assert.equal(entries[1].repeatCount, 1);
+  assert.equal(entries[1].backup, '20261217-150000-123-abcdef.yaml');
+  assert.equal(entries[2].repeatCount, 2);
+
+  // Material records keep rolling at 20 entries without no-change noise.
+  for (let i = 0; i < 25; i++) {
+    history.recordSync(unchanged(base + (40 + i) * 60000, { changed: true, changesCount: 1 }), { historyFile: file });
+  }
+  entries = history.listHistory({ historyFile: file });
+  assert.equal(entries.length, history.MAX_ENTRIES);
+  assert.ok(entries.every((entry) => entry.changed === true));
+  assert.equal(entries[0].at, base + 64 * 60000);
+
+  // Version 1 files are read with defaults and upgraded to version 2 on write.
+  const legacyFile = path.join(dir, 'legacy-sync-history.json');
+  const legacyEntry = {
+    ok: true, providerId: 'newapi', profile: 'work', scope: 'url',
+    changed: false, changesCount: 0, auto: true, autoSource: 'hermes-profile', baseUrl: 'https://api.example/v1',
+  };
+  fs.writeFileSync(legacyFile, JSON.stringify({
+    version: 1,
+    entries: [Object.assign({ at: base + 60000 }, legacyEntry), Object.assign({ at: base }, legacyEntry)],
+  }));
+  const migrated = history.listHistory({ historyFile: legacyFile });
+  assert.equal(migrated.length, 1);
+  assert.equal(migrated[0].repeatCount, 2);
+  assert.equal(migrated[0].firstAt, base);
+  assert.equal(migrated[0].lastAt, base + 60000);
+  history.recordSync(unchanged(base + 120000), { historyFile: legacyFile });
+  const stored = JSON.parse(fs.readFileSync(legacyFile, 'utf8'));
+  assert.equal(stored.version, history.HISTORY_VERSION);
+  assert.equal(stored.entries.length, 1);
+  assert.equal(stored.entries[0].repeatCount, 3);
+
+  // Oversized files fall back to empty and are rewritten on the next record.
+  const bigFile = path.join(dir, 'big-sync-history.json');
+  const bigEntries = [];
+  for (let i = 0; i < 1500; i++) bigEntries.push({ at: base + i, ok: true, providerId: 'newapi', error: 'x'.repeat(190) });
+  fs.writeFileSync(bigFile, JSON.stringify({ version: 2, entries: bigEntries }));
+  assert.ok(fs.statSync(bigFile).size > history.MAX_FILE_BYTES);
+  assert.deepEqual(history.listHistory({ historyFile: bigFile }), []);
+  history.recordSync(unchanged(base), { historyFile: bigFile });
+  const rewritten = JSON.parse(fs.readFileSync(bigFile, 'utf8'));
+  assert.equal(rewritten.version, history.HISTORY_VERSION);
+  assert.equal(rewritten.entries.length, 1);
+});
